@@ -1931,6 +1931,8 @@ static void MSLStartElement(void *context,const xmlChar *tag,
                       if ((attribute != (const char *) NULL)  &&
                           (LocaleCompare(attribute,value) == 0))
                         {
+                          if (msl_info->image[j] == (Image *) NULL)
+                            break;
                           SetImageType(composite_image,TrueColorMatteType);
                           (void) CompositeImage(composite_image,
                             CopyOpacityCompositeOp,msl_info->image[j],0,0);
@@ -2105,7 +2107,7 @@ static void MSLStartElement(void *context,const xmlChar *tag,
                 geometry.x,geometry.y);
               rotate_image=DestroyImageList(rotate_image);
             }
-          composite_image=DestroyImageList(composite_image);
+          composite_image=DestroyImage(composite_image);
           break;
         }
       if (LocaleCompare((const char *) tag,"contrast") == 0)
@@ -3725,7 +3727,7 @@ static void MSLStartElement(void *context,const xmlChar *tag,
             {
               (void) RemapImages(quantize_info,msl_info->image[n],
                 affinity_image);
-              affinity_image=DestroyImageList(affinity_image);
+              affinity_image=DestroyImage(affinity_image);
             }
           quantize_info=DestroyQuantizeInfo(quantize_info);
           break;
