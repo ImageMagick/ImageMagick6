@@ -71,6 +71,85 @@ struct SemaphoreInfo
   size_t
     signature;
 };
+
+/*
+  Cache-line aligned allocation for semaphores (avoids false sharing).
+*/
+#define AlignedExtent(size,alignment) \
+  (((size)+((alignment)-1)) & (size_t) ~((alignment)-1))
+
+static void *AcquireSemaphoreMemory(const size_t count,const size_t quantum)
+{
+  size_t
+    alignment,
+    extent,
+    size;
+
+  void
+    *memory;
+
+  if ((count == 0) || (quantum == 0))
+    {
+      errno=ENOMEM;
+      return((void *) NULL);
+    }
+  size=count*quantum;
+  if (quantum != (size/count))
+    {
+      errno=ENOMEM;
+      return((void *) NULL);
+    }
+  memory=NULL;
+  alignment=CACHE_LINE_SIZE;
+  if ((alignment < sizeof(void *)) || (size > (((size_t) -1)-alignment)))
+    {
+      errno=ENOMEM;
+      return((void *) NULL);
+    }
+  extent=AlignedExtent(size,alignment);
+#if defined(MAGICKCORE_HAVE_POSIX_MEMALIGN)
+  if (posix_memalign(&memory,alignment,extent) != 0)
+    memory=NULL;
+#elif defined(MAGICKCORE_HAVE__ALIGNED_MALLOC)
+  memory=_aligned_malloc(extent,alignment);
+#else
+  {
+    void
+      *p;
+
+    if (size > (((size_t) -1)-alignment-sizeof(void *)))
+      {
+        errno=ENOMEM;
+        return((void *) NULL);
+      }
+    extent=(size+alignment-1)+sizeof(void *);
+    p=malloc(extent);
+    if (p != (void *) NULL)
+      {
+        memory=(void *) AlignedExtent((size_t) p+sizeof(void *),alignment);
+        *((void **) memory-1)=p;
+      }
+  }
+#endif
+  if (memory == (void *) NULL)
+    errno=ENOMEM;
+  return(memory);
+}
+
+static void *RelinquishSemaphoreMemory(void *memory)
+{
+  if (memory == (void *) NULL)
+    return((void *) NULL);
+#if defined(MAGICKCORE_HAVE_POSIX_MEMALIGN)
+  free(memory);
+#elif defined(MAGICKCORE_HAVE__ALIGNED_MALLOC)
+  _aligned_free(memory);
+#else
+  free(*((void **) memory-1));
+#endif
+  return((void *) NULL);
+}
+
 
 /*
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
@@ -92,7 +171,7 @@ struct SemaphoreInfo
 %
 %  A description of each parameter follows:
 %
-%    o semaphore_info: Specifies a pointer to an SemaphoreInfo structure.
+%    o semaphore_info: Specifies a pointer to a SemaphoreInfo structure.
 %
 */
 MagickExport void ActivateSemaphoreInfo(SemaphoreInfo **semaphore_info)
@@ -101,6 +180,8 @@ MagickExport void ActivateSemaphoreInfo(SemaphoreInfo **semaphore_info)
   LockMagickMutex();
   if (*semaphore_info == (SemaphoreInfo *) NULL)
     *semaphore_info=AllocateSemaphoreInfo();
+  else
+    assert((*semaphore_info)->signature == MagickCoreSignature);
   UnlockMagickMutex();
 }
 
@@ -109,7 +190,7 @@ MagickExport void ActivateSemaphoreInfo(SemaphoreInfo **semaphore_info)
 %                                                                             %
 %                                                                             %
 %                                                                             %
-%   A c q u i r e S e m a p h o r e I n f o                                   %
+%   A l l o c a t e S e m a p h o r e I n f o                                 %
 %                                                                             %
 %                                                                             %
 %                                                                             %
@@ -122,70 +203,6 @@ MagickExport void ActivateSemaphoreInfo(SemaphoreInfo **semaphore_info)
 %      SemaphoreInfo *AllocateSemaphoreInfo(void)
 %
 */
-
-static void *AcquireSemaphoreMemory(const size_t count,const size_t quantum)
-{
-#define AlignedExtent(size,alignment) \
-  (((size)+((alignment)-1)) & (size_t) ~((alignment)-1))
-
-  size_t
-    alignment,
-    extent,
-    size;
-
-  void
-    *memory;
-
-  size=count*quantum;
-  if ((count == 0) || (quantum != (size/count)))
-    {
-      errno=ENOMEM;
-      return((void *) NULL);
-    }
-  memory=NULL;
-  alignment=CACHE_LINE_SIZE;
-  extent=AlignedExtent(size,CACHE_LINE_SIZE);
-  if ((size == 0) || (alignment < sizeof(void *)) || (extent < size))
-    return((void *) NULL);
-#if defined(MAGICKCORE_HAVE_POSIX_MEMALIGN)
-  if (posix_memalign(&memory,alignment,extent) != 0)
-    memory=NULL;
-#elif defined(MAGICKCORE_HAVE__ALIGNED_MALLOC)
-  memory=_aligned_malloc(extent,alignment);
-#else
-  {
-    void
-      *p;
-
-    extent=(size+alignment-1)+sizeof(void *);
-    if (extent > size)
-      {
-        p=malloc(extent);
-        if (p != NULL)
-          {
-            memory=(void *) AlignedExtent((size_t) p+sizeof(void *),alignment);
-            *((void **) memory-1)=p;
-          }
-      }
-  }
-#endif
-  return(memory);
-}
-
-static void *RelinquishSemaphoreMemory(void *memory)
-{
-  if (memory == (void *) NULL)
-    return((void *) NULL);
-#if defined(MAGICKCORE_HAVE_POSIX_MEMALIGN)
-  free(memory);
-#elif defined(MAGICKCORE_HAVE__ALIGNED_MALLOC)
-  _aligned_free(memory);
-#else
-  free(*((void **) memory-1));
-#endif
-  return(NULL);
-}
-
 MagickExport SemaphoreInfo *AllocateSemaphoreInfo(void)
 {
   SemaphoreInfo
@@ -247,11 +264,11 @@ MagickExport SemaphoreInfo *AllocateSemaphoreInfo(void)
   }
 #elif defined(MAGICKCORE_WINDOWS_SUPPORT)
   {
-    int
+    BOOL
       status;
 
     status=InitializeCriticalSectionAndSpinCount(&semaphore_info->mutex,0x0400);
-    if (status == 0)
+    if (status == FALSE)
       {
         perror("unable to initialize critical section");
         _exit(1);
@@ -283,7 +300,7 @@ MagickExport SemaphoreInfo *AllocateSemaphoreInfo(void)
 %
 %  A description of each parameter follows:
 %
-%    o semaphore_info: Specifies a pointer to an SemaphoreInfo structure.
+%    o semaphore_info: Specifies a pointer to a SemaphoreInfo structure.
 %
 */
 MagickExport void LockSemaphoreInfo(SemaphoreInfo *semaphore_info)
@@ -341,7 +358,7 @@ MagickExport void LockSemaphoreInfo(SemaphoreInfo *semaphore_info)
 %
 %  A description of each parameter follows:
 %
-%    o semaphore_info: Specifies a pointer to an SemaphoreInfo structure.
+%    o semaphore_info: Specifies a pointer to a SemaphoreInfo structure.
 %
 */
 MagickExport void DestroySemaphoreInfo(SemaphoreInfo **semaphore_info)
@@ -415,7 +432,7 @@ MagickExport MagickBooleanType SemaphoreComponentGenesis(void)
 %
 %  The format of the SemaphoreComponentTerminus method is:
 %
-%      SemaphoreComponentTerminus(void)
+%      void SemaphoreComponentTerminus(void)
 %
 */
 MagickExport void SemaphoreComponentTerminus(void)
@@ -442,7 +459,7 @@ MagickExport void SemaphoreComponentTerminus(void)
 %
 %  A description of each parameter follows:
 %
-%    o semaphore_info: Specifies a pointer to an SemaphoreInfo structure.
+%    o semaphore_info: Specifies a pointer to a SemaphoreInfo structure.
 %
 */
 MagickExport void UnlockSemaphoreInfo(SemaphoreInfo *semaphore_info)
@@ -450,7 +467,6 @@ MagickExport void UnlockSemaphoreInfo(SemaphoreInfo *semaphore_info)
   assert(semaphore_info != (SemaphoreInfo *) NULL);
   assert(semaphore_info->signature == MagickCoreSignature);
 #if defined(MAGICKCORE_DEBUG)
-  assert(IsMagickThreadEqual(semaphore_info->id) != MagickFalse);
   if (semaphore_info->reference_count == 0)
     {
       (void) FormatLocaleFile(stderr,
@@ -458,6 +474,7 @@ MagickExport void UnlockSemaphoreInfo(SemaphoreInfo *semaphore_info)
       (void) fflush(stderr);
       return;
     }
+  assert(IsMagickThreadEqual(semaphore_info->id) != MagickFalse);
   semaphore_info->reference_count--;
 #endif
 #if defined(MAGICKCORE_OPENMP_SUPPORT)
