@@ -632,7 +632,10 @@ static MagickBooleanType ClipPixelCacheNexus(Image *image,
     nexus_info->region.height,clip_nexus[0],exception);
   if ((p == (PixelPacket *) NULL) || (q == (PixelPacket *) NULL) ||
       (r == (const PixelPacket *) NULL))
-    return(MagickFalse);
+    {
+      clip_nexus=DestroyPixelCacheNexus(clip_nexus,1);
+      return(MagickFalse);
+    }
   n=0;
   for (y=0; y < (ssize_t) nexus_info->region.height; y++)
   {
@@ -830,7 +833,12 @@ static MagickBooleanType ClonePixelCacheOnDisk(
     }
   buffer=(unsigned char *) AcquireQuantumMemory(quantum,sizeof(*buffer));
   if (buffer == (unsigned char *) NULL)
-    return(MagickTrue);
+    {
+      (void) ThrowMagickException(exception,GetMagickModule(),
+        ResourceLimitError,"MemoryAllocationFailed","`%s'",
+        cache_info->filename);
+      return(MagickFalse);
+    }
   extent=0;
   while ((count=MagickRead(cache_info->file,buffer,quantum)) > 0)
   {
@@ -859,6 +867,8 @@ static inline int GetCacheNumberThreads(const CacheInfo *source,
   /*
     Determine number of threads based on workload.
   */
+  if (max_threads == 0)
+    max_threads=1;
   number_threads=(chunk <= workload_factor) ? 1 :
     (chunk >= (workload_factor << 6)) ? max_threads :
     1+(chunk-workload_factor)*(max_threads-1)/(((workload_factor << 6))-1);
@@ -2624,9 +2634,10 @@ MagickExport void *GetPixelCachePixels(Image *image,MagickSizeType *length,
   cache_info=(CacheInfo *) image->cache;
   assert(cache_info->signature == MagickCoreSignature);
   (void) exception;
-  *length=cache_info->length;
+  *length=0;
   if ((cache_info->type != MemoryCache) && (cache_info->type != MapCache))
     return((void *) NULL);
+  *length=cache_info->length;
   return((void *) cache_info->pixels);
 }
 
@@ -3708,7 +3719,8 @@ static MagickBooleanType MaskPixelCacheNexus(Image *image,NexusInfo *nexus_info,
   if (cache_info == (Cache) NULL)
     return(MagickFalse);
   mask_nexus=AcquirePixelCacheNexus(1);
-  p=GetAuthenticPixelCacheNexus(image,nexus_info->region.x,nexus_info->region.y,    nexus_info->region.width,nexus_info->region.height,
+  p=GetAuthenticPixelCacheNexus(image,nexus_info->region.x,nexus_info->region.y,
+    nexus_info->region.width,nexus_info->region.height,
     nexus_info->virtual_nexus,exception);
   indexes=nexus_info->virtual_nexus->indexes;
   q=nexus_info->pixels;
@@ -3718,7 +3730,10 @@ static MagickBooleanType MaskPixelCacheNexus(Image *image,NexusInfo *nexus_info,
     nexus_info->region.height,mask_nexus[0],&image->exception);
   if ((p == (PixelPacket *) NULL) || (q == (PixelPacket *) NULL) ||
       (r == (const PixelPacket *) NULL))
-    return(MagickFalse);
+    {
+      mask_nexus=DestroyPixelCacheNexus(mask_nexus,1);
+      return(MagickFalse);
+    }
   n=0;
   GetMagickPixelPacket(image,&alpha);
   GetMagickPixelPacket(image,&beta);
@@ -3830,7 +3845,7 @@ static MagickBooleanType OpenPixelCacheOnDisk(CacheInfo *cache_info,
       }
       case WriteMode:
       {
-        if (IsPathAuthorized(ReadPolicyRights,cache_info->cache_filename) == MagickFalse)
+        if (IsPathAuthorized(WritePolicyRights,cache_info->cache_filename) == MagickFalse)
           {
             errno=EPERM;
             ThrowFileException(exception,OptionWarning,"NotAuthorized",
@@ -5183,7 +5198,7 @@ MagickExport Cache ReferencePixelCache(Cache cache)
   CacheInfo
     *magick_restrict cache_info;
 
-  assert(cache != (Cache *) NULL);
+  assert(cache != (Cache) NULL);
   cache_info=(CacheInfo *) cache;
   assert(cache_info->signature == MagickCoreSignature);
   LockSemaphoreInfo(cache_info->semaphore);
