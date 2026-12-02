@@ -41,26 +41,28 @@ extern "C" {
 #define GetPixelCyan(pixel) ((pixel)->red)
 #define GetPixelGray(pixel) ((pixel)->red)
 #define GetPixelGreen(pixel) ((pixel)->green)
-#define GetPixelIndex(indexes)  (*(indexes))
+#define GetPixelIndex(indexes) (*(indexes))
 #define GetPixelL(pixel) ((pixel)->red)
 #define GetPixelLabel(pixel) ((ssize_t) (pixel)->red)
 #define GetPixelMagenta(pixel) ((pixel)->green)
-#define GetPixelNext(pixel)  ((pixel)+1)
+#define GetPixelNext(pixel) ((pixel)+1)
 #define GetPixelOpacity(pixel) ((pixel)->opacity)
 #define GetPixelRed(pixel) ((pixel)->red)
 #define GetPixelRGB(pixel,packet) \
+do \
 { \
   (packet)->red=GetPixelRed((pixel)); \
   (packet)->green=GetPixelGreen((pixel)); \
   (packet)->blue=GetPixelBlue((pixel)); \
-}
+} while (0)
 #define GetPixelRGBO(pixel,packet) \
+do \
 { \
   (packet)->red=GetPixelRed((pixel)); \
   (packet)->green=GetPixelGreen((pixel)); \
   (packet)->blue=GetPixelBlue((pixel)); \
   (packet)->opacity=GetPixelOpacity((pixel)); \
-}
+} while (0)
 #define GetPixelY(pixel) ((pixel)->red)
 #define GetPixelYellow(pixel) ((pixel)->blue)
 #define SetPixela(pixel,value) ((pixel)->green=(Quantum) (value))
@@ -81,25 +83,28 @@ extern "C" {
 #define SetPixelOpacity(pixel,value) ((pixel)->opacity=(Quantum) (value))
 #define SetPixelRed(pixel,value) ((pixel)->red=(Quantum) (value))
 #define SetPixelRgb(pixel,packet) \
+do \
 { \
   SetPixelRed(pixel,(packet)->red); \
   SetPixelGreen(pixel,(packet)->green); \
   SetPixelBlue(pixel,(packet)->blue); \
-}
+} while (0)
 #define SetPixelRGBA(pixel,packet) \
+do \
 { \
   SetPixelRed(pixel,(packet)->red); \
   SetPixelGreen(pixel,(packet)->green); \
   SetPixelBlue(pixel,(packet)->blue); \
   SetPixelAlpha(pixel,(QuantumRange-(packet)->opacity)); \
-}
+} while (0)
 #define SetPixelRGBO(pixel,packet) \
+do \
 { \
   SetPixelRed(pixel,(packet)->red); \
   SetPixelGreen(pixel,(packet)->green); \
   SetPixelBlue(pixel,(packet)->blue); \
   SetPixelOpacity(pixel,(packet)->opacity); \
-}
+} while (0)
 #define SetPixelYellow(pixel,value) ((pixel)->blue=(Quantum) (value))
 #define SetPixelY(pixel,value) ((pixel)->red=(Quantum) (value))
 
@@ -110,7 +115,7 @@ static inline MagickRealType AbsolutePixelValue(const MagickRealType x)
 
 static inline Quantum ClampPixel(const MagickRealType value)
 {
-  if (value < 0.0)
+  if (!(value > 0.0))  /* also catches NaN, whose cast to Quantum is UB */
     return((Quantum) 0);
   if (value >= (MagickRealType) QuantumRange)
     return((Quantum) QuantumRange);
@@ -128,8 +133,8 @@ static inline MagickRealType GetPixelLuma(
     intensity;
 
   (void) image;
-  intensity=(MagickRealType) (0.212656f*pixel->red+0.715158f*pixel->green+
-    0.072186f*pixel->blue);
+  intensity=(MagickRealType) (0.212656*pixel->red+0.715158*pixel->green+
+    0.072186*pixel->blue);
   return(intensity);
 }
 
@@ -141,8 +146,8 @@ static inline MagickRealType GetPixelLuminance(
 
   if (image->colorspace != sRGBColorspace)
     {
-      intensity=(MagickRealType) (0.212656f*pixel->red+0.715158f*pixel->green+
-        0.072186f*pixel->blue);
+      intensity=(MagickRealType) (0.212656*pixel->red+0.715158*pixel->green+
+        0.072186*pixel->blue);
       return(intensity);
     }
   intensity=(MagickRealType) (0.212656*DecodePixelGamma((MagickRealType)
@@ -218,10 +223,10 @@ static inline Quantum PixelPacketIntensity(const PixelPacket *pixel)
   MagickRealType
     intensity;
 
-  if ((pixel->red  == pixel->green) && (pixel->green == pixel->blue))
+  if ((pixel->red == pixel->green) && (pixel->green == pixel->blue))
     return(pixel->red);
-  intensity=(MagickRealType) (0.212656f*pixel->red+0.715158f*pixel->green+
-    0.072186f*pixel->blue);
+  intensity=(MagickRealType) (0.212656*pixel->red+0.715158*pixel->green+
+    0.072186*pixel->blue);
   return(ClampToQuantum(intensity));
 }
 
