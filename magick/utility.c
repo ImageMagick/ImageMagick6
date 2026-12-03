@@ -167,7 +167,7 @@ MagickExport MagickBooleanType AcquireUniqueFilename(char *path)
 %  The format of the AcquireUniqueSymbolicLink method is:
 %
 %      MagickBooleanType AcquireUniqueSymbolicLink(const char *source,
-%        char destination)
+%        char *destination)
 %
 %  A description of each parameter follows.
 %
@@ -188,14 +188,10 @@ MagickExport MagickBooleanType AcquireUniqueSymbolicLink(const char *source,
     status;
 
   size_t
-    length,
     quantum;
 
   ssize_t
     count;
-
-  static ssize_t
-    passes = -1;
 
   struct stat
     attributes;
@@ -207,6 +203,9 @@ MagickExport MagickBooleanType AcquireUniqueSymbolicLink(const char *source,
   assert(destination != (char *) NULL);
 #if defined(MAGICKCORE_HAVE_SYMLINK)
   {
+    static ssize_t
+      passes = -1;
+
     /*
       Does policy permit symbolic links?
     */
@@ -253,7 +252,7 @@ MagickExport MagickBooleanType AcquireUniqueSymbolicLink(const char *source,
   source_file=open_utf8(source,O_RDONLY | O_CLOEXEC | O_BINARY,0);
   if (source_file == -1)
     {
-      (void) close(destination_file);
+      (void) close_utf8(destination_file);
       (void) RelinquishUniqueFileResource(destination);
       return(MagickFalse);
     }
@@ -263,60 +262,34 @@ MagickExport MagickBooleanType AcquireUniqueSymbolicLink(const char *source,
   buffer=(unsigned char *) AcquireQuantumMemory(quantum,sizeof(*buffer));
   if (buffer == (unsigned char *) NULL)
     {
-      (void) close(source_file);
-      (void) close(destination_file);
+      (void) close_utf8(source_file);
+      (void) close_utf8(destination_file);
       (void) RelinquishUniqueFileResource(destination);
       return(MagickFalse);
     }
   status=MagickTrue;
-  for (length=0; ; )
+  for ( ; ; )
   {
-    count=(ssize_t) read(source_file,buffer,quantum);
+    count=MagickRead(source_file,buffer,quantum);
     if (count < 0)
       {
-        if (errno == EINTR)
-          continue;
-        (void) RelinquishUniqueFileResource(destination);
         status=MagickFalse;
         break;
       }
     if (count == 0)
       break;
-    length=(size_t) count;
-    {
-      size_t
-        written;
-
-      written=0;
-      while (written < length)
+    if (MagickWrite(destination_file,buffer,(size_t) count) != count)
       {
-        count=(ssize_t) write(destination_file,buffer+written,length-written);
-        if (count < 0)
-          {
-            if (errno == EINTR)
-              continue;
-            break;
-          }
-        if (count == 0)
-          break;
-        written+=(size_t) count;
+        status=MagickFalse;
+        break;
       }
-      if (written != length)
-        {
-          (void) RelinquishUniqueFileResource(destination);
-          status=MagickFalse;
-          break;
-        }
-    }
   }
-  if (close(destination_file) != 0)
-    {
-      if (status != MagickFalse)
-        (void) RelinquishUniqueFileResource(destination);
-      status=MagickFalse;
-    }
-  (void) close(source_file);
+  if (close_utf8(destination_file) != 0)
+    status=MagickFalse;
+  (void) close_utf8(source_file);
   buffer=(unsigned char *) RelinquishMagickMemory(buffer);
+  if (status == MagickFalse)
+    (void) RelinquishUniqueFileResource(destination);
   return(status);
 }
 
@@ -403,7 +376,7 @@ MagickExport void AppendImageFormat(const char *format,char *filename)
 %
 %  The format of the Base64Decode method is:
 %
-%      unsigned char *Base64Decode(const char *source,length_t *length)
+%      unsigned char *Base64Decode(const char *source,size_t *length)
 %
 %  A description of each parameter follows:
 %
@@ -433,9 +406,7 @@ MagickExport unsigned char *Base64Decode(const char *source,size_t *length)
     (void) LogMagickEvent(TraceEvent,GetMagickModule(),"...");
   *length=0;
   source_length=strlen(source);
-  if (source_length > (SIZE_MAX-3))
-    return((unsigned char *) NULL);
-  decode=(unsigned char *) AcquireQuantumMemory((source_length+3)/4,
+  decode=(unsigned char *) AcquireQuantumMemory((source_length/4)+1,
     3*sizeof(*decode));
   if (decode == (unsigned char *) NULL)
     return((unsigned char *) NULL);
@@ -828,14 +799,22 @@ static inline void getcwd_utf8(char *path,size_t extent)
   char
     *directory;
 
-   directory=getcwd(path,extent);
-   (void) directory;
+  directory=getcwd(path,extent);
+  if (directory == (char *) NULL)
+    *path='\0';
 #else
   wchar_t
     wide_path[MaxTextExtent];
 
-  (void) _wgetcwd(wide_path,MaxTextExtent-1);
-  (void) WideCharToMultiByte(CP_UTF8,0,wide_path,-1,path,(int) extent,NULL,NULL);
+  *wide_path=L'\0';
+  if (_wgetcwd(wide_path,MaxTextExtent-1) == (wchar_t *) NULL)
+    {
+      *path='\0';
+      return;
+    }
+  if (WideCharToMultiByte(CP_UTF8,0,wide_path,-1,path,(int) extent,NULL,
+      NULL) == 0)
+    *path='\0';
 #endif
 }
 
@@ -1028,12 +1007,7 @@ MagickExport MagickBooleanType ExpandFilenames(int *number_arguments,
         vector=(char **) ResizeQuantumMemory(vector,vector_capacity,
           sizeof(*vector));
         if (vector == (char **) NULL)
-          {
-            for (j=0; j < (ssize_t) number_files; j++)
-              filelist[j]=DestroyString(filelist[j]);
-            filelist=(char **) RelinquishMagickMemory(filelist);
-            return(MagickFalse);
-          }
+          ThrowFatalException(ResourceLimitFatalError,"MemoryAllocationFailed");
       }
     for (j=0; j < (ssize_t) number_files; j++)
     {
@@ -1106,7 +1080,7 @@ MagickExport MagickBooleanType ExpandFilenames(int *number_arguments,
     filelist=(char **) RelinquishMagickMemory(filelist);
   }
   vector[count]=(char *) NULL;
-  if (IsEventLogging() != MagickFalse)
+  if ((IsEventLogging() != MagickFalse) && (count > 0))
     {
       char
         *command_line;
@@ -1239,14 +1213,15 @@ MagickExport MagickBooleanType GetExecutionPath(char *path,const size_t extent)
         size_t
           name_extent;
 
-        name_extent=strlen(directory)+strlen(program_name)+2;
+        name_extent=(directory != (char *) NULL ? strlen(directory) : 0)+
+          strlen(program_name)+2;
         program_name=(char *) AcquireQuantumMemory(name_extent,
           sizeof(*program_name));
         if (program_name == (char *) NULL)
           program_name=program_invocation_name;
         else
-          count=FormatLocaleString(program_name,name_extent,"%s/%s",directory,
-            program_invocation_name);
+          count=FormatLocaleString(program_name,name_extent,"%s/%s",
+            directory != (char *) NULL ? directory : "",program_invocation_name);
       }
     if (count != -1)
       {
@@ -1339,7 +1314,7 @@ MagickExport MagickBooleanType GetPathAttributes(const char *path,
   MagickBooleanType
     status;
 
-  if (path == (const char *) NULL)
+  if ((path == (const char *) NULL) || (attributes == (void *) NULL))
     {
       errno=EINVAL;
       return(MagickFalse);
@@ -1673,9 +1648,9 @@ MagickExport char **GetPathComponents(const char *path,
 %
 %  GetPathTemplate() constructs a template for a temporary filename.
 %
-%  The format of the GetPathComponent function is:
+%  The format of the GetPathTemplate function is:
 %
-%      MagickBooleanType GetPathComponent(const char *path)
+%      MagickBooleanType GetPathTemplate(char *path)
 %
 %  A description of each parameter follows:
 %
@@ -1740,7 +1715,8 @@ MagickExport MagickBooleanType GetPathTemplate(char *path)
   if (directory == (char *) NULL)
     return(MagickFalse);
   directory_length=strlen(directory);
-  if ((directory_length == 0) || (directory_length > (MagickPathExtent-25)))
+  if ((directory_length == 0) || (directory_length > (MagickPathExtent-
+      (strlen("magick-")+strlen(MagickPathTemplate)+2))))
     {
       directory=DestroyString(directory);
       return(MagickFalse);
@@ -1878,7 +1854,7 @@ static int IsPathDirectory(const char *path)
 %  The format of the ListFiles function is:
 %
 %      char **ListFiles(const char *directory,const char *pattern,
-%        ssize_t *number_entries)
+%        size_t *number_entries)
 %
 %  A description of each parameter follows:
 %
@@ -1930,7 +1906,6 @@ MagickExport char **ListFiles(const char *directory,const char *pattern,
     max_entries;
 
   struct dirent
-    *buffer,
     *entry;
 
   /*
@@ -1956,15 +1931,9 @@ MagickExport char **ListFiles(const char *directory,const char *pattern,
       (void) closedir(current_directory);
       return((char **) NULL);
     }
-  buffer=(struct dirent *) AcquireMagickMemory(sizeof(*buffer)+FILENAME_MAX+1);
-  if (buffer == (struct dirent *) NULL)
-    {
-      filelist=(char **) RelinquishMagickMemory(filelist);
-      (void) closedir(current_directory);
-      ThrowFatalException(ResourceLimitFatalError,"MemoryAllocationFailed");
-    }
   directory_length=strlen(directory);
-  while ((MagickReadDirectory(current_directory,buffer,&entry) == 0) &&
+  while ((MagickReadDirectory(current_directory,(struct dirent *) NULL,
+           &entry) == 0) &&
          (entry != (struct dirent *) NULL))
   {
     int
@@ -1994,11 +1963,14 @@ MagickExport char **ListFiles(const char *directory,const char *pattern,
               **resized_filelist;
 
             /*
-              Extend the file list.
+              Extend the file list.  ResizeQuantumMemory() releases the
+              original block on failure, so grow by allocate-and-copy to keep
+              the existing entries valid for cleanup.
             */
-            max_entries<<=1;
-            resized_filelist=(char **) ResizeQuantumMemory(filelist,(size_t)
-              max_entries,sizeof(*filelist));
+            resized_filelist=(char **) NULL;
+            if (max_entries <= (SIZE_MAX/2))
+              resized_filelist=(char **) AcquireQuantumMemory(max_entries << 1,
+                sizeof(*resized_filelist));
             if (resized_filelist == (char **) NULL)
               {
                 size_t
@@ -2010,7 +1982,11 @@ MagickExport char **ListFiles(const char *directory,const char *pattern,
                 *number_entries=0;
                 break;
               }
+            (void) memcpy(resized_filelist,filelist,*number_entries*
+              sizeof(*filelist));
+            filelist=(char **) RelinquishMagickMemory(filelist);
             filelist=resized_filelist;
+            max_entries<<=1;
           }
 #if defined(vms)
         {
@@ -2029,7 +2005,6 @@ MagickExport char **ListFiles(const char *directory,const char *pattern,
         (*number_entries)++;
       }
   }
-  buffer=(struct dirent *) RelinquishMagickMemory(buffer);
   (void) closedir(current_directory);
   if (filelist == (char **) NULL)
     return((char **) NULL);
@@ -2088,12 +2063,15 @@ MagickExport void MagickDelay(const MagickSizeType milliseconds)
     remaining=milliseconds;
     while (remaining > 0)
     {
-      useconds_t
+      MagickSizeType
         chunk;
 
-      chunk=(useconds_t) (remaining > 500000 ? 500000 : remaining)*1000;
-      (void) usleep(chunk);
-      remaining-=(MagickSizeType) (chunk/1000);
+      /*
+        usleep() is only required to accept values below one second.
+      */
+      chunk=remaining > 999 ? 999 : remaining;
+      (void) usleep((useconds_t) (chunk*1000));
+      remaining-=chunk;
     }
   }
 #elif defined(MAGICKCORE_HAVE_SELECT)

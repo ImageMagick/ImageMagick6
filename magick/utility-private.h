@@ -18,6 +18,9 @@
 #ifndef MAGICKCORE_UTILITY_PRIVATE_H
 #define MAGICKCORE_UTILITY_PRIVATE_H
 
+#include <errno.h>
+#include <limits.h>
+#include <stdio.h>
 #include "magick/memory_.h"
 #include "magick/nt-base.h"
 #include "magick/nt-base-private.h"
@@ -87,7 +90,11 @@ static inline ssize_t MagickRead(int fd,void *buffer,size_t extent)
   size_t offset = 0;
   while (offset < extent)
   {
-    ssize_t count = read(fd,p+offset,extent-offset);
+    size_t chunk = extent-offset;
+    ssize_t count;
+    if (chunk > (size_t) INT_MAX)
+      chunk=(size_t) INT_MAX;
+    count=(ssize_t) read(fd,p+offset,(unsigned int) chunk);
     if (count < 0)
       {
         if (errno == EINTR)
@@ -116,12 +123,17 @@ static inline ssize_t MagickWrite(int fd,const void *buffer,size_t extent)
   size_t offset = 0;
   while (offset < extent)
   {
-    ssize_t count = write(fd,p+offset,extent-offset);
-    if (count < 0) {
-      if (errno == EINTR)
-        continue;
-      return(-1);
-    }
+    size_t chunk = extent-offset;
+    ssize_t count;
+    if (chunk > (size_t) INT_MAX)
+      chunk=(size_t) INT_MAX;
+    count=(ssize_t) write(fd,p+offset,(unsigned int) chunk);
+    if (count < 0)
+      {
+        if (errno == EINTR)
+          continue;
+        return(-1);
+      }
     if (count == 0)
       break;
     offset+=(size_t) count;
@@ -158,10 +170,23 @@ static inline char *realpath_utf8(const char *path)
 #if !defined(MAGICKCORE_WINDOWS_SUPPORT) || defined(__CYGWIN__)
 #if defined(MAGICKCORE_HAVE_REALPATH)
   /*
-    This does not work for non-existing files so we should fine another way
+    This does not work for non-existing files so we should find another way
     to do this in the future. This is only a possible issue when writing files.
+
+    realpath() allocates with the C library's malloc(); copy the result so the
+    caller can release it with DestroyString() even when a custom memory
+    allocator is installed.
   */
-  return(realpath(path,(char *) NULL));
+  char
+    *resolved_path,
+    *result;
+
+  resolved_path=realpath(path,(char *) NULL);
+  if (resolved_path == (char *) NULL)
+    return((char *) NULL);
+  result=AcquireString(resolved_path);
+  free(resolved_path);
+  return(result);
 #else
   return(AcquireString(path));
 #endif
@@ -188,19 +213,30 @@ static inline int rename_utf8(const char *source,const char *destination)
 #endif
 }
 
-static inline int set_file_timestamp(const char *path,struct stat *attributes)
+#if !defined(MAGICKCORE_WINDOWS_SUPPORT) || defined(__CYGWIN__)
+#if defined(MAGICKCORE_HAVE_UTIMENSAT)
+#if defined(__APPLE__) || defined(__NetBSD__)
+#if !defined(st_atim)
+#define st_atim st_atimespec
+#endif
+#if !defined(st_ctim)
+#define st_ctim st_ctimespec
+#endif
+#if !defined(st_mtim)
+#define st_mtim st_mtimespec
+#endif
+#endif
+#endif
+#endif
+
+static inline int set_file_timestamp(const char *path,
+  const struct stat *attributes)
 {
   int
     status;
 
 #if !defined(MAGICKCORE_WINDOWS_SUPPORT) || defined(__CYGWIN__)
 #if defined(MAGICKCORE_HAVE_UTIMENSAT)
-#if defined(__APPLE__) || defined(__NetBSD__)
-#define st_atim st_atimespec
-#define st_ctim st_ctimespec
-#define st_mtim st_mtimespec
-#endif
-
   struct timespec
     timestamp[2];
 
@@ -218,7 +254,7 @@ static inline int set_file_timestamp(const char *path,struct stat *attributes)
   status=utime(path,&timestamp);
 #endif
 #else
-  status=NTSetFileTimestamp(path,attributes);
+  status=NTSetFileTimestamp(path,(struct stat *) attributes);
 #endif
   return(status);
 }
