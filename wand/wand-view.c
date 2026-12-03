@@ -78,7 +78,8 @@ struct _WandView
     *view;
 
   size_t
-    number_threads;
+    number_slots,    /* allocated pixel_wands entries */
+    number_threads;  /* thread team size, never exceeds number_slots */
 
   PixelWand
     ***pixel_wands;
@@ -133,12 +134,19 @@ WandExport WandView *CloneWandView(const WandView *wand_view)
   (void) FormatLocaleString(clone_view->name,MaxTextExtent,"%s-%.17g",
     WandViewId,(double) clone_view->id);
   clone_view->description=ConstantString(wand_view->description);
+  clone_view->wand=wand_view->wand;
   clone_view->view=CloneCacheView(wand_view->view);
   clone_view->extent=wand_view->extent;
+  clone_view->number_slots=wand_view->number_slots;
   clone_view->number_threads=wand_view->number_threads;
   clone_view->exception=AcquireExceptionInfo();
   InheritException(clone_view->exception,wand_view->exception);
-  for (i=0; i < (ssize_t) wand_view->number_threads; i++)
+  clone_view->pixel_wands=(PixelWand ***) AcquireQuantumMemory(
+    clone_view->number_slots,sizeof(*clone_view->pixel_wands));
+  if (clone_view->pixel_wands == (PixelWand ***) NULL)
+    ThrowWandFatalException(ResourceLimitFatalError,"MemoryAllocationFailed",
+      clone_view->name);
+  for (i=0; i < (ssize_t) clone_view->number_slots; i++)
     clone_view->pixel_wands[i]=ClonePixelWands((const PixelWand **)
       wand_view->pixel_wands[i],wand_view->extent.width);
   clone_view->debug=wand_view->debug;
@@ -190,9 +198,10 @@ WandExport WandView *DestroyWandView(WandView *wand_view)
   assert(wand_view != (WandView *) NULL);
   assert(wand_view->signature == WandSignature);
   wand_view->pixel_wands=DestroyPixelsTLS(wand_view->pixel_wands,
-    wand_view->extent.width,wand_view->number_threads);
+    wand_view->extent.width,wand_view->number_slots);
   wand_view->view=DestroyCacheView(wand_view->view);
   wand_view->exception=DestroyExceptionInfo(wand_view->exception);
+  wand_view->description=DestroyString(wand_view->description);
   wand_view->signature=(~WandSignature);
   RelinquishWandId(wand_view->id);
   wand_view=(WandView *) RelinquishMagickMemory(wand_view);
@@ -289,11 +298,16 @@ WandExport MagickBooleanType DuplexTransferWandViewIterator(WandView *source,
   progress=0;
   exception=destination->exception;
 #if defined(MAGICKCORE_OPENMP_SUPPORT)
-  height=(size_t) (source->extent.height-source->extent.y);
+  height=source->extent.height;
   #pragma omp parallel for schedule(static) shared(progress,status) \
-    magick_number_threads(source_image,destination_image,height,1)
+    num_threads((int) MagickMin((size_t) GetMagickNumberThreads( \
+      source_image,destination_image,height,1), \
+      MagickMin(MagickMin( \
+      source->number_threads,duplex->number_threads), \
+      destination->number_threads)))
 #endif
-  for (y=source->extent.y; y < (ssize_t) source->extent.height; y++)
+  for (y=source->extent.y; y < (source->extent.y+(ssize_t)
+      source->extent.height); y++)
   {
     const int
       id = GetOpenMPThreadId();
@@ -338,8 +352,9 @@ WandExport MagickBooleanType DuplexTransferWandViewIterator(WandView *source,
       for (x=0; x < (ssize_t) source->extent.width; x++)
         PixelSetIndex(source->pixel_wands[id][x],
           GetPixelIndex(indexes+x));
-    duplex_pixels=GetCacheViewVirtualPixels(duplex->view,duplex->extent.x,y,
-      duplex->extent.width,1,duplex->exception);
+    duplex_pixels=GetCacheViewVirtualPixels(duplex->view,duplex->extent.x,
+      duplex->extent.y+(y-source->extent.y),duplex->extent.width,1,
+      duplex->exception);
     if (duplex_pixels == (const PixelPacket *) NULL)
       {
         status=MagickFalse;
@@ -357,7 +372,8 @@ WandExport MagickBooleanType DuplexTransferWandViewIterator(WandView *source,
         PixelSetIndex(duplex->pixel_wands[id][x],
           GetPixelIndex(duplex_indexes+x));
     destination_pixels=GetCacheViewAuthenticPixels(destination->view,
-      destination->extent.x,y,destination->extent.width,1,exception);
+      destination->extent.x,destination->extent.y+(y-source->extent.y),
+      destination->extent.width,1,exception);
     if (destination_pixels == (PixelPacket *) NULL)
       {
         status=MagickFalse;
@@ -568,11 +584,14 @@ WandExport MagickBooleanType GetWandViewIterator(WandView *source,
   status=MagickTrue;
   progress=0;
 #if defined(MAGICKCORE_OPENMP_SUPPORT)
-  height=(size_t) (source->extent.height-source->extent.y);
+  height=source->extent.height;
   #pragma omp parallel for schedule(static) shared(progress,status) \
-    magick_number_threads(source_image,source_image,height,1)
+    num_threads((int) MagickMin((size_t) GetMagickNumberThreads( \
+      source_image,source_image,height,1), \
+      source->number_threads))
 #endif
-  for (y=source->extent.y; y < (ssize_t) source->extent.height; y++)
+  for (y=source->extent.y; y < (source->extent.y+(ssize_t)
+      source->extent.height); y++)
   {
     const int
       id = GetOpenMPThreadId();
@@ -791,9 +810,10 @@ WandExport WandView *NewWandView(MagickWand *wand)
     wand_view->exception);
   wand_view->extent.width=wand->images->columns;
   wand_view->extent.height=wand->images->rows;
-  wand_view->number_threads=(size_t) GetMagickResourceLimit(ThreadResource);
+  wand_view->number_slots=(size_t) GetMagickResourceLimit(ThreadResource);
+  wand_view->number_threads=wand_view->number_slots;
   wand_view->pixel_wands=AcquirePixelsTLS(wand_view->extent.width,
-    wand_view->number_threads);
+    wand_view->number_slots);
   if (wand_view->pixel_wands == (PixelWand ***) NULL)
     ThrowWandFatalException(ResourceLimitFatalError,"MemoryAllocationFailed",
       (char *) NULL);
@@ -843,17 +863,18 @@ WandExport WandView *NewWandViewExtent(MagickWand *wand,const ssize_t x,
   (void) FormatLocaleString(wand_view->name,MaxTextExtent,"%s-%.17g",
     WandViewId,(double) wand_view->id);
   wand_view->description=ConstantString("WandView");
+  wand_view->wand=wand;
   wand_view->exception=AcquireExceptionInfo();
   wand_view->view=AcquireVirtualCacheView(wand_view->wand->images,
     wand_view->exception);
-  wand_view->wand=wand;
   wand_view->extent.width=width;
   wand_view->extent.height=height;
   wand_view->extent.x=x;
   wand_view->extent.y=y;
-  wand_view->number_threads=(size_t) GetMagickResourceLimit(ThreadResource);
+  wand_view->number_slots=(size_t) GetMagickResourceLimit(ThreadResource);
+  wand_view->number_threads=wand_view->number_slots;
   wand_view->pixel_wands=AcquirePixelsTLS(wand_view->extent.width,
-    wand_view->number_threads);
+    wand_view->number_slots);
   if (wand_view->pixel_wands == (PixelWand ***) NULL)
     ThrowWandFatalException(ResourceLimitFatalError,"MemoryAllocationFailed",
       (char *) NULL);
@@ -889,9 +910,14 @@ WandExport WandView *NewWandViewExtent(MagickWand *wand,const ssize_t x,
 MagickExport void SetWandViewDescription(WandView *wand_view,
   const char *description)
 {
+  char
+    *clone_description;
+
   assert(wand_view != (WandView *) NULL);
   assert(wand_view->signature == WandSignature);
-  wand_view->description=ConstantString(description);
+  clone_description=ConstantString(description);
+  wand_view->description=DestroyString(wand_view->description);
+  wand_view->description=clone_description;
 }
 
 /*
@@ -972,11 +998,14 @@ WandExport MagickBooleanType SetWandViewIterator(WandView *destination,
   progress=0;
   exception=destination->exception;
 #if defined(MAGICKCORE_OPENMP_SUPPORT)
-  height=(size_t) (destination->extent.height-destination->extent.y);
+  height=destination->extent.height;
   #pragma omp parallel for schedule(static) shared(progress,status) \
-    magick_number_threads(destination_image,destination_image,height,1)
+    num_threads((int) MagickMin((size_t) GetMagickNumberThreads( \
+      destination_image,destination_image,height,1), \
+      destination->number_threads))
 #endif
-  for (y=destination->extent.y; y < (ssize_t) destination->extent.height; y++)
+  for (y=destination->extent.y; y < (destination->extent.y+(ssize_t)
+      destination->extent.height); y++)
   {
     const int
       id = GetOpenMPThreadId();
@@ -1068,9 +1097,8 @@ MagickExport void SetWandViewThreads(WandView *image_view,
 {
   assert(image_view != (WandView *) NULL);
   assert(image_view->signature == MagickCoreSignature);
-  image_view->number_threads=number_threads;
-  if (number_threads > (size_t) GetMagickResourceLimit(ThreadResource))
-    image_view->number_threads=GetOpenMPMaximumThreads();
+  image_view->number_threads=MagickMax(MagickMin(number_threads,
+    image_view->number_slots),1);
 }
 
 /*
@@ -1157,11 +1185,15 @@ WandExport MagickBooleanType TransferWandViewIterator(WandView *source,
   progress=0;
   exception=destination->exception;
 #if defined(MAGICKCORE_OPENMP_SUPPORT)
-  height=(size_t) (source->extent.height-source->extent.y);
+  height=source->extent.height;
   #pragma omp parallel for schedule(static) shared(progress,status) \
-    magick_number_threads(source_image,destination_image,height,1)
+    num_threads((int) MagickMin((size_t) GetMagickNumberThreads( \
+      source_image,destination_image,height,1), \
+      MagickMin( \
+      source->number_threads,destination->number_threads)))
 #endif
-  for (y=source->extent.y; y < (ssize_t) source->extent.height; y++)
+  for (y=source->extent.y; y < (source->extent.y+(ssize_t)
+      source->extent.height); y++)
   {
     const int
       id = GetOpenMPThreadId();
@@ -1205,7 +1237,8 @@ WandExport MagickBooleanType TransferWandViewIterator(WandView *source,
         PixelSetIndex(source->pixel_wands[id][x],
           GetPixelIndex(indexes+x));
     destination_pixels=GetCacheViewAuthenticPixels(destination->view,
-      destination->extent.x,y,destination->extent.width,1,exception);
+      destination->extent.x,destination->extent.y+(y-source->extent.y),
+      destination->extent.width,1,exception);
     if (destination_pixels == (PixelPacket *) NULL)
       {
         status=MagickFalse;
@@ -1213,15 +1246,16 @@ WandExport MagickBooleanType TransferWandViewIterator(WandView *source,
       }
     destination_indexes=GetCacheViewAuthenticIndexQueue(destination->view);
     for (x=0; x < (ssize_t) destination->extent.width; x++)
-      PixelSetQuantumColor(destination->pixel_wands[id][x],pixels+x);
+      PixelSetQuantumColor(destination->pixel_wands[id][x],
+        destination_pixels+x);
     if (destination_image->colorspace == CMYKColorspace)
       for (x=0; x < (ssize_t) destination->extent.width; x++)
         PixelSetBlackQuantum(destination->pixel_wands[id][x],
-          GetPixelBlack(indexes+x));
+          GetPixelBlack(destination_indexes+x));
     if (destination_image->storage_class == PseudoClass)
       for (x=0; x < (ssize_t) destination->extent.width; x++)
         PixelSetIndex(destination->pixel_wands[id][x],
-          GetPixelIndex(indexes+x));
+          GetPixelIndex(destination_indexes+x));
     if (transfer(source,destination,y,id,context) == MagickFalse)
       status=MagickFalse;
     for (x=0; x < (ssize_t) destination->extent.width; x++)
@@ -1333,11 +1367,14 @@ WandExport MagickBooleanType UpdateWandViewIterator(WandView *source,
   progress=0;
   exception=source->exception;
 #if defined(MAGICKCORE_OPENMP_SUPPORT)
-  height=(size_t) (source->extent.height-source->extent.y);
+  height=source->extent.height;
   #pragma omp parallel for schedule(static) shared(progress,status) \
-    magick_number_threads(source_image,source_image,height,1)
+    num_threads((int) MagickMin((size_t) GetMagickNumberThreads( \
+      source_image,source_image,height,1), \
+      source->number_threads))
 #endif
-  for (y=source->extent.y; y < (ssize_t) source->extent.height; y++)
+  for (y=source->extent.y; y < (source->extent.y+(ssize_t)
+      source->extent.height); y++)
   {
     const int
       id = GetOpenMPThreadId();
