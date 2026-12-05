@@ -102,6 +102,7 @@
 #define MaximumDashSegments  4194304
 #define MaxVectorRecursionDepth  400
 #define MacroExpansionLimit  262144
+#define MaskExpansionCost  64  /* a mask/clip/pattern render is far costlier than a use */
 #define ThrowPointExpectedException(image,token) \
 { \
   (void) ThrowMagickException(&(image)->exception,GetMagickModule(),DrawError, \
@@ -1587,6 +1588,29 @@ MagickExport MagickBooleanType DrawClipPath(Image *image,
 %    o exception: return any errors or warnings in this structure.
 %
 */
+static MagickBooleanType ChargeRenderExpansion(const DrawInfo *draw_info,
+  const char *id,ExceptionInfo *exception)
+{
+  size_t
+    *expansion;
+
+  /*
+    Bound the total number of nested mask, clip-path and pattern renders.
+  */
+  expansion=draw_info->macro_expansion;
+  if (expansion == (size_t *) NULL)
+    return(MagickTrue);
+  if (*expansion >= (MacroExpansionLimit-MaskExpansionCost))
+    {
+      (void) ThrowMagickException(exception,GetMagickModule(),DrawError,
+        "VectorGraphicsExpandedTooMuch","`%s'",id != (const char *) NULL ?
+        id : "");
+      return(MagickFalse);
+    }
+  *expansion+=MaskExpansionCost;
+  return(MagickTrue);
+}
+
 static Image *DrawClippingMask(Image *image,const DrawInfo *draw_info,
   const char *id,const char *clip_path,const size_t depth,
   ExceptionInfo *exception)
@@ -1600,6 +1624,9 @@ static Image *DrawClippingMask(Image *image,const DrawInfo *draw_info,
   MagickStatusType
     status;
 
+  size_t
+    expansion = 0;
+
   /*
     Draw a clip path.
   */
@@ -1608,6 +1635,8 @@ static Image *DrawClippingMask(Image *image,const DrawInfo *draw_info,
   assert(draw_info != (const DrawInfo *) NULL);
   if (IsEventLogging() != MagickFalse)
     (void) LogMagickEvent(TraceEvent,GetMagickModule(),"%s",image->filename);
+  if (ChargeRenderExpansion(draw_info,id,exception) == MagickFalse)
+    return((Image *) NULL);
   clip_mask=AcquireImage((const ImageInfo *) NULL);
   status=SetImageExtent(clip_mask,image->columns,image->rows);
   if (status == MagickFalse)
@@ -1631,6 +1660,8 @@ static Image *DrawClippingMask(Image *image,const DrawInfo *draw_info,
   clone_info->stroke_width=0.0;
   clone_info->opacity=OpaqueOpacity;
   clone_info->clip_path=MagickTrue;
+  if (clone_info->macro_expansion == (size_t *) NULL)
+    clone_info->macro_expansion=(&expansion);
   status=RenderMVGContent(clip_mask,clone_info,depth+1);
   clone_info=DestroyDrawInfo(clone_info);
   status&=SeparateImageChannel(clip_mask,TrueAlphaChannel);
@@ -1690,6 +1721,9 @@ static Image *DrawCompositeMask(Image *image,const DrawInfo *draw_info,
   MagickStatusType
     status;
 
+  size_t
+    expansion = 0;
+
   /*
     Draw a mask path.
   */
@@ -1698,6 +1732,8 @@ static Image *DrawCompositeMask(Image *image,const DrawInfo *draw_info,
   assert(draw_info != (const DrawInfo *) NULL);
   if (IsEventLogging() != MagickFalse)
     (void) LogMagickEvent(TraceEvent,GetMagickModule(),"%s",image->filename);
+  if (ChargeRenderExpansion(draw_info,id,exception) == MagickFalse)
+    return((Image *) NULL);
   composite_mask=AcquireImage((const ImageInfo *) NULL);
   status=SetImageExtent(composite_mask,image->columns,image->rows);
   if (status == MagickFalse)
@@ -1718,6 +1754,8 @@ static Image *DrawCompositeMask(Image *image,const DrawInfo *draw_info,
     exception);
   clone_info->stroke_width=0.0;
   clone_info->opacity=OpaqueOpacity;
+  if (clone_info->macro_expansion == (size_t *) NULL)
+    clone_info->macro_expansion=(&expansion);
   status=RenderMVGContent(composite_mask,clone_info,depth+1);
   clone_info=DestroyDrawInfo(clone_info);
   status&=SeparateImageChannel(composite_mask,TrueAlphaChannel);
@@ -2851,6 +2889,11 @@ static MagickBooleanType RenderMVGContent(Image *image,
                 graphic_context[n]->clipping_mask=DrawClippingMask(image,
                   graphic_context[n],token,clip_path,depth+1,
                   &image->exception);
+                if (graphic_context[n]->clipping_mask == (Image *) NULL)
+                  {
+                    status=MagickFalse;
+                    break;
+                  }
                 if (graphic_context[n]->compliance != SVGCompliance)
                   {
                     const char
@@ -3264,6 +3307,11 @@ static MagickBooleanType RenderMVGContent(Image *image,
                     DestroyImage(graphic_context[n]->composite_mask);
                 graphic_context[n]->composite_mask=DrawCompositeMask(image,
                   graphic_context[n],token,mask_path,depth+1,&image->exception);
+                if (graphic_context[n]->composite_mask == (Image *) NULL)
+                  {
+                    status=MagickFalse;
+                    break;
+                  }
                 if (graphic_context[n]->compliance != SVGCompliance)
                   status=SetImageMask(image,graphic_context[n]->composite_mask);
               }
@@ -4701,11 +4749,16 @@ MagickExport MagickBooleanType DrawPatternPath(Image *image,
   MagickBooleanType
     status;
 
+  size_t
+    expansion = 0;
+
   assert(image != (Image *) NULL);
   assert(image->signature == MagickCoreSignature);
   assert(draw_info != (const DrawInfo *) NULL);
   if (IsEventLogging() != MagickFalse)
     (void) LogMagickEvent(TraceEvent,GetMagickModule(),"%s",image->filename);
+  if (ChargeRenderExpansion(draw_info,name,&image->exception) == MagickFalse)
+    return(MagickFalse);
   assert(name != (const char *) NULL);
   (void) FormatLocaleString(property,MaxTextExtent,"%s",name);
   path=GetImageArtifact(image,property);
@@ -4738,6 +4791,8 @@ MagickExport MagickBooleanType DrawPatternPath(Image *image,
     clone_info->gradient.type=(GradientType) ParseCommandOption(
       MagickGradientOptions,MagickFalse,type);
   (void) CloneString(&clone_info->primitive,path);
+  if (clone_info->macro_expansion == (size_t *) NULL)
+    clone_info->macro_expansion=(&expansion);
   status=RenderMVGContent(*pattern,clone_info,0);
   clone_info=DestroyDrawInfo(clone_info);
   if (draw_info->debug != MagickFalse)
