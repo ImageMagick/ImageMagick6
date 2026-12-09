@@ -73,6 +73,24 @@ extern "C" {
 #define dTHX
 #endif
 #define DegreesToRadians(x)  (MagickPI*(x)/180.0)
+/* Convert a parsed geometry value to size_t; negative (or NaN) becomes 0,
+   rather than wrapping to a huge value (undefined behaviour in C). */
+#define PerlMagickToSize(x)  ((x) > 0.0 ? (size_t) (x) : (size_t) 0)
+
+/*
+  Fetch element i of an array as a double; missing or sparse elements read
+  as 0.0 instead of dereferencing a NULL pointer.
+*/
+static inline double PerlMagickAvNV(pTHX_ AV *av,const ssize_t i)
+{
+  SV
+    **svp;
+
+  svp=av_fetch(av,(SSize_t) i,0);
+  if ((svp == (SV **) NULL) || (*svp == (SV *) NULL))
+    return(0.0);
+  return((double) SvNV(*svp));
+}
 #define EndOf(array)  (&array[NumberOf(array)])
 #define MagickPI  3.14159265358979323846264338327950288419716939937510
 #define MaxArguments  34
@@ -1284,7 +1302,7 @@ static void SetAttribute(pTHX_ struct PackageInfo *info,Image *image,
             *clip_mask;
 
           clip_mask=(Image *) NULL;
-          if (SvPOK(sval))
+          if (sv_isobject(sval))
             clip_mask=SetupList(aTHX_ SvRV(sval),&info,(SV ***) NULL,exception);
           for ( ; image; image=image->next)
             SetImageClipMask(image,clip_mask);
@@ -1776,7 +1794,7 @@ static void SetAttribute(pTHX_ struct PackageInfo *info,Image *image,
             *mask;
 
           mask=(Image *) NULL;
-          if (SvPOK(sval))
+          if (sv_isobject(sval))
             mask=SetupList(aTHX_ SvRV(sval),&info,(SV ***) NULL,exception);
           for ( ; image; image=image->next)
             SetImageMask(image,mask);
@@ -3367,6 +3385,12 @@ Compare(ref,...)
         {
           if (LocaleCompare(attribute,"image") == 0)
             {
+              if (sv_isobject(ST(i)) == 0)
+                {
+                  ThrowPerlException(exception,OptionError,
+                    "ReferenceIsNotMyType",PackageName);
+                  goto PerlException;
+                }
               reconstruct_image=SetupList(aTHX_ SvRV(ST(i)),
                 (struct PackageInfo **) NULL,(SV ***) NULL,exception);
               break;
@@ -3403,6 +3427,12 @@ Compare(ref,...)
         }
       }
     }
+    if (reconstruct_image == (Image *) NULL)
+      {
+        ThrowPerlException(exception,OptionError,"NoImagesDefined",
+          "image");
+        goto PerlException;
+      }
     difference_image=CompareImageChannels(image,reconstruct_image,channel,
       metric,&distortion,exception);
     if (difference_image != (Image *) NULL)
@@ -7753,11 +7783,23 @@ Mogrify(ref,...)
     else
       {
         /*
-          Called as Mogrify("Method",...)
+          Called as Mogrify("Method",...) or MogrifyRegion(geometry,"Method",...)
         */
+        if (items < (ix ? 3 : 2))
+          {
+            ThrowPerlException(exception,OptionError,"MissingArgument",
+              ix ? "MogrifyRegion(geometry,method,...)" : "Mogrify(method,...)");
+            goto PerlException;
+          }
         attribute=(char *) SvPV(ST(1),na);
         if (ix)
           {
+            if (image == (Image *) NULL)
+              {
+                ThrowPerlException(exception,OptionError,"NoImagesDefined",
+                  attribute);
+                goto PerlException;
+              }
             flags=ParseGravityGeometry(image,attribute,&region_info,exception);
             attribute=(char *) SvPV(ST(2),na);
             base++;
@@ -7829,7 +7871,7 @@ Mogrify(ref,...)
       {
         case ArrayReference:
         {
-          if (SvTYPE(sv) != SVt_RV)
+          if (!SvROK(sv) || (SvTYPE(SvRV(sv)) != SVt_PVAV))
             {
               (void) FormatLocaleString(message,MaxTextExtent,
                 "invalid %.60s value",pp->method);
@@ -7914,6 +7956,13 @@ Mogrify(ref,...)
         {
           region_image=image;
           image=CropImage(image,&region_info,exception);
+          if (image == (Image *) NULL)
+            {
+              /* region lies outside the image; CropImage set the exception */
+              image=region_image;
+              region_image=(Image *) NULL;
+              goto PerlException;
+            }
         }
       switch (ix)
       {
@@ -8173,13 +8222,13 @@ Mogrify(ref,...)
                 geometry_info.sigma=1.0;
             }
           if (attribute_flag[1] != 0)
-            geometry_info.rho=argument_list[1].real_reference;
+            geometry_info.rho=(double) argument_list[1].integer_reference;
           if (attribute_flag[2] != 0)
-            geometry_info.sigma=argument_list[2].real_reference;
+            geometry_info.sigma=(double) argument_list[2].integer_reference;
           if (attribute_flag[3] != 0)
             channel=(ChannelType) argument_list[3].integer_reference;
           image=StatisticImageChannel(image,channel,MedianStatistic,
-            (size_t) geometry_info.rho,(size_t) geometry_info.sigma,exception);
+            PerlMagickToSize(geometry_info.rho),PerlMagickToSize(geometry_info.sigma),exception);
           break;
         }
         case 19:  /* Minify */
@@ -8205,13 +8254,13 @@ Mogrify(ref,...)
                 geometry_info.sigma=1.0;
             }
           if (attribute_flag[1] != 0)
-            geometry_info.rho=argument_list[1].real_reference;
+            geometry_info.rho=(double) argument_list[1].integer_reference;
           if (attribute_flag[2] != 0)
-            geometry_info.sigma=argument_list[2].real_reference;
+            geometry_info.sigma=(double) argument_list[2].integer_reference;
           if (attribute_flag[3] != 0)
             channel=(ChannelType) argument_list[3].integer_reference;
           image=StatisticImageChannel(image,channel,NonpeakStatistic,
-            (size_t) geometry_info.rho,(size_t) geometry_info.sigma,exception);
+            PerlMagickToSize(geometry_info.rho),PerlMagickToSize(geometry_info.sigma),exception);
           break;
         }
         case 22:  /* Roll */
@@ -8363,8 +8412,14 @@ Mogrify(ref,...)
           if (attribute_flag[3] == 0)
             argument_list[3].integer_reference=(ssize_t) UndefinedFilter;
           if (attribute_flag[4] != 0)
-            SetImageArtifact(image,"filter:support",
-              argument_list[4].string_reference);
+            {
+              char
+                support[MaxTextExtent];
+
+              (void) FormatLocaleString(support,MaxTextExtent,"%.20g",
+                argument_list[4].real_reference);
+              (void) SetImageArtifact(image,"filter:support",support);
+            }
           if (attribute_flag[5] == 0)
             argument_list[5].real_reference=1.0;
           image=ResizeImage(image,geometry.width,geometry.height,
@@ -8442,10 +8497,10 @@ Mogrify(ref,...)
                     "affine matrix must have 4 or 6 elements",PackageName);
                   goto PerlException;
                 }
-              draw_info->affine.sx=(double) SvNV(*(av_fetch(av,0,0)));
-              draw_info->affine.rx=(double) SvNV(*(av_fetch(av,1,0)));
-              draw_info->affine.ry=(double) SvNV(*(av_fetch(av,2,0)));
-              draw_info->affine.sy=(double) SvNV(*(av_fetch(av,3,0)));
+              draw_info->affine.sx=(double) PerlMagickAvNV(aTHX_ av,0);
+              draw_info->affine.rx=(double) PerlMagickAvNV(aTHX_ av,1);
+              draw_info->affine.ry=(double) PerlMagickAvNV(aTHX_ av,2);
+              draw_info->affine.sy=(double) PerlMagickAvNV(aTHX_ av,3);
               if (fabs(draw_info->affine.sx*draw_info->affine.sy-
                   draw_info->affine.rx*draw_info->affine.ry) < MagickEpsilon)
                 {
@@ -8455,8 +8510,8 @@ Mogrify(ref,...)
                 }
               if (av_len(av) == 5)
                 {
-                  draw_info->affine.tx=(double) SvNV(*(av_fetch(av,4,0)));
-                  draw_info->affine.ty=(double) SvNV(*(av_fetch(av,5,0)));
+                  draw_info->affine.tx=(double) PerlMagickAvNV(aTHX_ av,4);
+                  draw_info->affine.ty=(double) PerlMagickAvNV(aTHX_ av,5);
                 }
             }
           for (j=12; j < 17; j++)
@@ -8568,15 +8623,33 @@ Mogrify(ref,...)
           if (attribute_flag[24] != 0)
             (void) CloneString(&draw_info->encoding,
               argument_list[24].string_reference);
-          if (attribute_flag[25] != 0)
-            draw_info->fill_pattern=CloneImage(
-              argument_list[25].image_reference,0,0,MagickTrue,exception);
-          if (attribute_flag[26] != 0)
-            draw_info->fill_pattern=CloneImage(
-              argument_list[26].image_reference,0,0,MagickTrue,exception);
-          if (attribute_flag[27] != 0)
-            draw_info->stroke_pattern=CloneImage(
-              argument_list[27].image_reference,0,0,MagickTrue,exception);
+          /* 25 is affine (handled above); 26 fill-pattern; 27 stroke-pattern;
+             28 tile (a fill pattern) */
+          if ((attribute_flag[26] != 0) &&
+              (argument_list[26].image_reference != (Image *) NULL))
+            {
+              if (draw_info->fill_pattern != (Image *) NULL)
+                draw_info->fill_pattern=DestroyImage(draw_info->fill_pattern);
+              draw_info->fill_pattern=CloneImage(
+                argument_list[26].image_reference,0,0,MagickTrue,exception);
+            }
+          if ((attribute_flag[27] != 0) &&
+              (argument_list[27].image_reference != (Image *) NULL))
+            {
+              if (draw_info->stroke_pattern != (Image *) NULL)
+                draw_info->stroke_pattern=DestroyImage(
+                  draw_info->stroke_pattern);
+              draw_info->stroke_pattern=CloneImage(
+                argument_list[27].image_reference,0,0,MagickTrue,exception);
+            }
+          if ((attribute_flag[28] != 0) &&
+              (argument_list[28].image_reference != (Image *) NULL))
+            {
+              if (draw_info->fill_pattern != (Image *) NULL)
+                draw_info->fill_pattern=DestroyImage(draw_info->fill_pattern);
+              draw_info->fill_pattern=CloneImage(
+                argument_list[28].image_reference,0,0,MagickTrue,exception);
+            }
           if (attribute_flag[29] != 0)
             draw_info->kerning=argument_list[29].real_reference;
           if (attribute_flag[30] != 0)
@@ -8937,10 +9010,10 @@ Mogrify(ref,...)
                     "affine matrix must have 4 or 6 elements",PackageName);
                   goto PerlException;
                 }
-              draw_info->affine.sx=(double) SvNV(*(av_fetch(av,0,0)));
-              draw_info->affine.rx=(double) SvNV(*(av_fetch(av,1,0)));
-              draw_info->affine.ry=(double) SvNV(*(av_fetch(av,2,0)));
-              draw_info->affine.sy=(double) SvNV(*(av_fetch(av,3,0)));
+              draw_info->affine.sx=(double) PerlMagickAvNV(aTHX_ av,0);
+              draw_info->affine.rx=(double) PerlMagickAvNV(aTHX_ av,1);
+              draw_info->affine.ry=(double) PerlMagickAvNV(aTHX_ av,2);
+              draw_info->affine.sy=(double) PerlMagickAvNV(aTHX_ av,3);
               if (fabs(draw_info->affine.sx*draw_info->affine.sy-
                   draw_info->affine.rx*draw_info->affine.ry) < MagickEpsilon)
                 {
@@ -8950,8 +9023,8 @@ Mogrify(ref,...)
                 }
               if (av_len(av) == 5)
                 {
-                  draw_info->affine.tx=(double) SvNV(*(av_fetch(av,4,0)));
-                  draw_info->affine.ty=(double) SvNV(*(av_fetch(av,5,0)));
+                  draw_info->affine.tx=(double) PerlMagickAvNV(aTHX_ av,4);
+                  draw_info->affine.ty=(double) PerlMagickAvNV(aTHX_ av,5);
                 }
             }
           for (j=10; j < 15; j++)
@@ -9057,7 +9130,7 @@ Mogrify(ref,...)
                 {
                   for (i=0; i <= av_len(av); i++)
                     draw_info->dash_pattern[i]=(double)
-                      SvNV(*(av_fetch(av,i,0)));
+                      PerlMagickAvNV(aTHX_ av,i);
                   draw_info->dash_pattern[i]=0.0;
                 }
             }
@@ -9599,7 +9672,7 @@ Mogrify(ref,...)
               goto PerlException;
             }
           for (j=0; (j < (ssize_t) (order*order)) && (j < (av_len(av)+1)); j++)
-            kernel[j]=(double) SvNV(*(av_fetch(av,j,0)));
+            kernel[j]=(double) PerlMagickAvNV(aTHX_ av,j);
           for ( ; j < (ssize_t) (order*order); j++)
             kernel[j]=0.0;
           image=ConvolveImageChannel(image,channel,order,kernel,exception);
@@ -9757,8 +9830,15 @@ Mogrify(ref,...)
             white_point;
 
           black_point=0.0;
-          white_point=(MagickRealType) image->columns*image->rows;
+          white_point=(double) QuantumRange;
           gamma=1.0;
+          if ((attribute_flag[5] != 0) && (attribute_flag[0] == 0))
+            {
+              /* 'level' is an alias for 'levels' */
+              argument_list[0].string_reference=
+                argument_list[5].string_reference;
+              attribute_flag[0]=attribute_flag[5];
+            }
           if (attribute_flag[0] != 0)
             {
               flags=ParseGeometry(argument_list[0].string_reference,
@@ -9784,11 +9864,6 @@ Mogrify(ref,...)
             gamma=argument_list[3].real_reference;
           if (attribute_flag[4] != 0)
             channel=(ChannelType) argument_list[4].integer_reference;
-          if (attribute_flag[5] != 0)
-            {
-              argument_list[0].real_reference=argument_list[5].real_reference;
-              attribute_flag[0]=attribute_flag[5];
-            }
           (void) LevelImageChannel(image,channel,black_point,white_point,gamma);
           break;
         }
@@ -9821,10 +9896,10 @@ Mogrify(ref,...)
                     "affine matrix must have 4 or 6 elements",PackageName);
                   goto PerlException;
                 }
-              draw_info->affine.sx=(double) SvNV(*(av_fetch(av,0,0)));
-              draw_info->affine.rx=(double) SvNV(*(av_fetch(av,1,0)));
-              draw_info->affine.ry=(double) SvNV(*(av_fetch(av,2,0)));
-              draw_info->affine.sy=(double) SvNV(*(av_fetch(av,3,0)));
+              draw_info->affine.sx=(double) PerlMagickAvNV(aTHX_ av,0);
+              draw_info->affine.rx=(double) PerlMagickAvNV(aTHX_ av,1);
+              draw_info->affine.ry=(double) PerlMagickAvNV(aTHX_ av,2);
+              draw_info->affine.sy=(double) PerlMagickAvNV(aTHX_ av,3);
               if (fabs(draw_info->affine.sx*draw_info->affine.sy-
                   draw_info->affine.rx*draw_info->affine.ry) < MagickEpsilon)
                 {
@@ -9834,8 +9909,8 @@ Mogrify(ref,...)
                 }
               if (av_len(av) == 5)
                 {
-                  draw_info->affine.tx=(double) SvNV(*(av_fetch(av,4,0)));
-                  draw_info->affine.ty=(double) SvNV(*(av_fetch(av,5,0)));
+                  draw_info->affine.tx=(double) PerlMagickAvNV(aTHX_ av,4);
+                  draw_info->affine.ty=(double) PerlMagickAvNV(aTHX_ av,5);
                 }
             }
           for (j=1; j < 6; j++)
@@ -9950,8 +10025,8 @@ Mogrify(ref,...)
             geometry_info.sigma=argument_list[2].integer_reference;
           if (attribute_flag[3] != 0)
             geometry_info.xi=argument_list[3].integer_reference;;
-          image=AdaptiveThresholdImage(image,(size_t) geometry_info.rho,
-            (size_t) geometry_info.sigma,(ssize_t) geometry_info.xi,
+          image=AdaptiveThresholdImage(image,PerlMagickToSize(geometry_info.rho),
+            PerlMagickToSize(geometry_info.sigma),(ssize_t) geometry_info.xi,
             exception);
           break;
         }
@@ -9974,10 +10049,16 @@ Mogrify(ref,...)
             geometry_info.sigma=argument_list[2].real_reference;
           if (attribute_flag[3] == 0)
             argument_list[3].integer_reference=(ssize_t) UndefinedFilter;
-          if (attribute_flag[4] == 0)
-            SetImageArtifact(image,"filter:support",
-              argument_list[4].string_reference);
-          if (attribute_flag[5] != 0)
+          if (attribute_flag[4] != 0)
+            {
+              char
+                support[MaxTextExtent];
+
+              (void) FormatLocaleString(support,MaxTextExtent,"%.20g",
+                argument_list[4].real_reference);
+              (void) SetImageArtifact(image,"filter:support",support);
+            }
+          if (attribute_flag[5] == 0)
             argument_list[5].real_reference=1.0;
           width=(size_t) (geometry_info.rho*image->columns/
             (image->x_resolution == 0.0 ? 72.0 : image->x_resolution)+0.5);
@@ -10005,8 +10086,8 @@ Mogrify(ref,...)
         {
           if (attribute_flag[0] == 0)
             argument_list[0].string_reference="50%";
-          if (attribute_flag[2] != 0)
-            channel=(ChannelType) argument_list[2].integer_reference;
+          if (attribute_flag[1] != 0)
+            channel=(ChannelType) argument_list[1].integer_reference;
           BlackThresholdImageChannel(image,channel,
             argument_list[0].string_reference,exception);
           break;
@@ -10015,8 +10096,8 @@ Mogrify(ref,...)
         {
           if (attribute_flag[0] == 0)
             argument_list[0].string_reference="50%";
-          if (attribute_flag[2] != 0)
-            channel=(ChannelType) argument_list[2].integer_reference;
+          if (attribute_flag[1] != 0)
+            channel=(ChannelType) argument_list[1].integer_reference;
           WhiteThresholdImageChannel(image,channel,
             argument_list[0].string_reference,exception);
           break;
@@ -10034,8 +10115,9 @@ Mogrify(ref,...)
             geometry_info.rho=argument_list[1].real_reference;
           if (attribute_flag[2] != 0)
             channel=(ChannelType) argument_list[2].integer_reference;
-          image=RotationalBlurImageChannel(image,channel,geometry_info.rho,
-            exception);
+          /* the blur is symmetric; negative angles hang ImageMagick 6 */
+          image=RotationalBlurImageChannel(image,channel,
+            fabs(geometry_info.rho),exception);
           break;
         }
         case 83:  /* Thumbnail */
@@ -10047,6 +10129,14 @@ Mogrify(ref,...)
             geometry.width=argument_list[1].integer_reference;
           if (attribute_flag[2] != 0)
             geometry.height=argument_list[2].integer_reference;
+          if (((ssize_t) geometry.width <= 0) ||
+              ((ssize_t) geometry.height <= 0))
+            {
+              /* ThumbnailImage() divides by these */
+              ThrowPerlException(exception,OptionError,"InvalidGeometry",
+                "Thumbnail width and height must be positive");
+              goto PerlException;
+            }
           image=ThumbnailImage(image,geometry.width,geometry.height,exception);
           break;
         }
@@ -10280,8 +10370,8 @@ Mogrify(ref,...)
             black_point=argument_list[1].real_reference;
           if (attribute_flag[2] != 0)
             white_point=argument_list[2].real_reference;
-          if (attribute_flag[4] != 0)
-            channel=(ChannelType) argument_list[4].integer_reference;
+          if (attribute_flag[3] != 0)
+            channel=(ChannelType) argument_list[3].integer_reference;
           (void) ContrastStretchImageChannel(image,channel,black_point,
             white_point);
           break;
@@ -10383,7 +10473,7 @@ Mogrify(ref,...)
           if (attribute_flag[2] != 0)
             geometry.height=argument_list[2].integer_reference;
           if (attribute_flag[3] != 0)
-            image->filter=(FilterTypes) argument_list[4].integer_reference;
+            image->filter=(FilterTypes) argument_list[3].integer_reference;
           if (attribute_flag[4] != 0)
             SetImageArtifact(image,"filter:support",
               argument_list[4].string_reference);
@@ -10561,7 +10651,7 @@ Mogrify(ref,...)
               goto PerlException;
             }
           for (j=0; j < (ssize_t) number_coordinates; j++)
-            coordinates[j]=(double) SvNV(*(av_fetch(av,j,0)));
+            coordinates[j]=(double) PerlMagickAvNV(aTHX_ av,j);
           virtual_pixel=UndefinedVirtualPixelMethod;
           if (attribute_flag[2] != 0)
             virtual_pixel=SetImageVirtualPixelMethod(image,(VirtualPixelMethod)
@@ -10686,7 +10776,7 @@ Mogrify(ref,...)
               goto PerlException;
             }
           for (j=0; j < (ssize_t) number_coordinates; j++)
-            coordinates[j]=(double) SvNV(*(av_fetch(av,j,0)));
+            coordinates[j]=(double) PerlMagickAvNV(aTHX_ av,j);
           virtual_pixel=UndefinedVirtualPixelMethod;
           if (attribute_flag[2] != 0)
             virtual_pixel=SetImageVirtualPixelMethod(image,(VirtualPixelMethod)
@@ -10733,7 +10823,7 @@ Mogrify(ref,...)
               goto PerlException;
             }
           for (j=0; j < (ssize_t) number_parameters; j++)
-            parameters[j]=(double) SvNV(*(av_fetch(av,j,0)));
+            parameters[j]=(double) PerlMagickAvNV(aTHX_ av,j);
           virtual_pixel=UndefinedVirtualPixelMethod;
           if (attribute_flag[2] != 0)
             virtual_pixel=SetImageVirtualPixelMethod(image,(VirtualPixelMethod)
@@ -10761,7 +10851,7 @@ Mogrify(ref,...)
           if (attribute_flag[2] != 0)
             geometry_info.sigma=argument_list[2].real_reference;
           if (attribute_flag[3] != 0)
-            geometry_info.xi=argument_list[3].integer_reference;;
+            geometry_info.xi=argument_list[3].real_reference;
           if (attribute_flag[4] != 0)
             channel=(ChannelType) argument_list[4].integer_reference;
           image=SelectiveBlurImageChannel(image,channel,geometry_info.rho,
@@ -10893,8 +10983,8 @@ Mogrify(ref,...)
             brightness=argument_list[1].real_reference;
           if (attribute_flag[2] != 0)
             contrast=argument_list[2].real_reference;
-          if (attribute_flag[4] != 0)
-            channel=(ChannelType) argument_list[4].integer_reference;
+          if (attribute_flag[3] != 0)
+            channel=(ChannelType) argument_list[3].integer_reference;
           (void) BrightnessContrastImageChannel(image,channel,brightness,
             contrast);
           break;
@@ -10956,7 +11046,7 @@ Mogrify(ref,...)
               goto PerlException;
            }
           for (j=0; (j < (ssize_t) (order*order)) && (j < (av_len(av)+1)); j++)
-            color_matrix[j]=(double) SvNV(*(av_fetch(av,j,0)));
+            color_matrix[j]=(double) PerlMagickAvNV(aTHX_ av,j);
           for ( ; j < (ssize_t) (order*order); j++)
             color_matrix[j]=0.0;
           kernel_info=AcquireKernelInfo("1");
@@ -10993,13 +11083,13 @@ Mogrify(ref,...)
                 geometry_info.sigma=1.0;
             }
           if (attribute_flag[1] != 0)
-            geometry_info.rho=argument_list[1].real_reference;
+            geometry_info.rho=(double) argument_list[1].integer_reference;
           if (attribute_flag[2] != 0)
-            geometry_info.sigma=argument_list[2].real_reference;
+            geometry_info.sigma=(double) argument_list[2].integer_reference;
           if (attribute_flag[3] != 0)
             channel=(ChannelType) argument_list[3].integer_reference;
           image=StatisticImageChannel(image,channel,ModeStatistic,
-            (size_t) geometry_info.rho,(size_t) geometry_info.sigma,exception);
+            PerlMagickToSize(geometry_info.rho),PerlMagickToSize(geometry_info.sigma),exception);
           break;
         }
         case 137:  /* Statistic */
@@ -11016,15 +11106,15 @@ Mogrify(ref,...)
                 geometry_info.sigma=1.0;
             }
           if (attribute_flag[1] != 0)
-            geometry_info.rho=argument_list[1].real_reference;
+            geometry_info.rho=(double) argument_list[1].integer_reference;
           if (attribute_flag[2] != 0)
-            geometry_info.sigma=argument_list[2].real_reference;
+            geometry_info.sigma=(double) argument_list[2].integer_reference;
           if (attribute_flag[3] != 0)
             channel=(ChannelType) argument_list[3].integer_reference;
           if (attribute_flag[4] != 0)
             statistic=(StatisticType) argument_list[4].integer_reference;
           image=StatisticImageChannel(image,channel,statistic,
-            (size_t) geometry_info.rho,(size_t) geometry_info.sigma,exception);
+            PerlMagickToSize(geometry_info.rho),PerlMagickToSize(geometry_info.sigma),exception);
           break;
         }
         case 138:  /* Perceptible */
@@ -11065,7 +11155,7 @@ Mogrify(ref,...)
               goto PerlException;
             }
           for (j=0; j < av_len(av); j++)
-            terms[j]=(double) SvNV(*(av_fetch(av,j,0)));
+            terms[j]=(double) PerlMagickAvNV(aTHX_ av,j);
           image=PolynomialImageChannel(image,channel,number_terms >> 1,terms,
             exception);
           terms=(double *) RelinquishMagickMemory(terms);
@@ -11129,8 +11219,7 @@ Mogrify(ref,...)
             geometry_info.sigma=(double) argument_list[2].integer_reference;
           if (attribute_flag[3] != 0)
             geometry_info.xi=(double) argument_list[3].integer_reference;
-          image=HoughLineImage(image,(size_t) geometry_info.rho,(size_t)
-            geometry_info.sigma,(size_t) geometry_info.xi,exception);
+          image=HoughLineImage(image,PerlMagickToSize(geometry_info.rho),PerlMagickToSize(geometry_info.sigma),PerlMagickToSize(geometry_info.xi),exception);
           break;
         }
         case 143:  /* MeanShift */
@@ -11152,8 +11241,7 @@ Mogrify(ref,...)
             geometry_info.sigma=(double) argument_list[2].integer_reference;
           if (attribute_flag[3] != 0)
             geometry_info.xi=(double) argument_list[3].real_reference;
-          image=MeanShiftImage(image,(size_t) geometry_info.rho,(size_t)
-            geometry_info.sigma,geometry_info.xi,exception);
+          image=MeanShiftImage(image,PerlMagickToSize(geometry_info.rho),PerlMagickToSize(geometry_info.sigma),geometry_info.xi,exception);
           break;
         }
         case 144:  /* Kuwahara */
@@ -11280,11 +11368,14 @@ Mogrify(ref,...)
           /*
             Composite region.
           */
-          status=CompositeImage(region_image,CopyCompositeOp,image,
-            region_info.x,region_info.y);
-          (void) status;
-          (void) CatchImageException(region_image);
-          image=DestroyImage(image);
+          if (image != (Image *) NULL)
+            {
+              status=CompositeImage(region_image,CopyCompositeOp,image,
+                region_info.x,region_info.y);
+              (void) status;
+              (void) CatchImageException(region_image);
+              image=DestroyImage(image);
+            }
           image=region_image;
         }
       if (image != (Image *) NULL)
@@ -12863,7 +12954,7 @@ QueryFontMetrics(ref,...)
           if (LocaleCompare(attribute,"weight") == 0)
             {
               flags=ParseGeometry(SvPV(ST(i),na),&geometry_info);
-              draw_info->weight=(size_t) geometry_info.rho;
+              draw_info->weight=PerlMagickToSize(geometry_info.rho);
               break;
             }
           ThrowPerlException(exception,OptionError,"UnrecognizedAttribute",
@@ -13236,7 +13327,7 @@ QueryMultilineFontMetrics(ref,...)
           if (LocaleCompare(attribute,"weight") == 0)
             {
               flags=ParseGeometry(SvPV(ST(i),na),&geometry_info);
-              draw_info->weight=(size_t) geometry_info.rho;
+              draw_info->weight=PerlMagickToSize(geometry_info.rho);
               break;
             }
           ThrowPerlException(exception,OptionError,"UnrecognizedAttribute",
@@ -13393,8 +13484,8 @@ QueryFormat(ref,...)
       PUSHs(sv_2mortal(newSViv(magick_info->adjoin)));
       PUSHs(sv_2mortal(newSViv(magick_info->blob_support)));
       PUSHs(sv_2mortal(newSViv(magick_info->raw)));
-      PUSHs(sv_2mortal(newSViv((long) magick_info->decoder)));
-      PUSHs(sv_2mortal(newSViv((long) magick_info->encoder)));
+      PUSHs(sv_2mortal(newSViv(magick_info->decoder != NULL ? 1 : 0)));
+      PUSHs(sv_2mortal(newSViv(magick_info->encoder != NULL ? 1 : 0)));
       if (magick_info->description == (char *) NULL)
         PUSHs(&sv_undef);
       else
@@ -13922,7 +14013,7 @@ SetPixel(ref,...)
             }
           if (LocaleCompare(attribute,"color") == 0)
             {
-              if (SvTYPE(ST(i)) != SVt_RV)
+              if (!SvROK(ST(i)) || (SvTYPE(SvRV(ST(i))) != SVt_PVAV))
                 {
                   char
                     message[MaxTextExtent];
@@ -13931,6 +14022,7 @@ SetPixel(ref,...)
                     "invalid %.60s value",attribute);
                   ThrowPerlException(exception,OptionError,message,
                     SvPV(ST(i),na));
+                  break;
                 }
               av=(AV *) SvRV(ST(i));
               break;
@@ -14023,33 +14115,30 @@ SetPixel(ref,...)
           scale=QuantumRange;
         if (((channel & RedChannel) != 0) && (i <= av_len(av)))
           {
-            SetPixelRed(q,ClampToQuantum(scale*SvNV(*(
-              av_fetch(av,i,0)))));
+            SetPixelRed(q,ClampToQuantum(scale*PerlMagickAvNV(aTHX_ av,i)));
             i++;
           }
         if (((channel & GreenChannel) != 0) && (i <= av_len(av)))
           {
-            SetPixelGreen(q,ClampToQuantum(scale*SvNV(*(
-              av_fetch(av,i,0)))));
+            SetPixelGreen(q,ClampToQuantum(scale*PerlMagickAvNV(aTHX_ av,i)));
             i++;
           }
         if (((channel & BlueChannel) != 0) && (i <= av_len(av)))
           {
-            SetPixelBlue(q,ClampToQuantum(scale*SvNV(*(
-              av_fetch(av,i,0)))));
+            SetPixelBlue(q,ClampToQuantum(scale*PerlMagickAvNV(aTHX_ av,i)));
             i++;
           }
         if ((((channel & IndexChannel) != 0) &&
             (image->colorspace == CMYKColorspace)) && (i <= av_len(av)))
           {
             SetPixelIndex(indexes,ClampToQuantum(scale*
-              SvNV(*(av_fetch(av,i,0)))));
+              PerlMagickAvNV(aTHX_ av,i)));
             i++;
           }
         if (((channel & OpacityChannel) != 0) && (i <= av_len(av)))
           {
             SetPixelOpacity(q,ClampToQuantum(scale*
-              SvNV(*(av_fetch(av,i,0)))));
+              PerlMagickAvNV(aTHX_ av,i)));
             i++;
           }
         (void) SyncAuthenticPixels(image,exception);
