@@ -241,8 +241,10 @@ MagickExport MagickBooleanType AnnotateImage(Image *image,
   RectangleInfo
     geometry;
 
+  double
+    height;
+
   size_t
-    height,
     number_lines;
 
   ssize_t
@@ -283,17 +285,22 @@ MagickExport MagickBooleanType AnnotateImage(Image *image,
     char
       *q;
 
+    /*
+      Split on LF only; strip a CR that precedes it (CRLF), but never let a
+      lone CR swallow the character that follows it, and never step past the
+      string terminator.
+    */
     textlist[i]=p;
-    for (q=p; *q != '\0'; q++)
-      if ((*q == '\r') || (*q == '\n'))
-        break;
-    if (*q == '\r')
+    for (q=p; (*q != '\0') && (*q != '\n'); q++) ;
+    if ((q > p) && (*(q-1) == '\r'))
+      *(q-1)='\0';
+    if (*q == '\0')
+      p=q;
+    else
       {
         *q='\0';
-        q++;
+        p=q+1;
       }
-    *q='\0';
-    p=q+1;
   }
   textlist[i]=(char *) NULL;
   SetGeometry(image,&geometry);
@@ -326,12 +333,26 @@ MagickExport MagickBooleanType AnnotateImage(Image *image,
     annotate_info->affine.tx=geometry_info.xi-image->page.x;
     annotate_info->affine.ty=geometry_info.psi-image->page.y;
     (void) CloneString(&annotate->text,textlist[i]);
-    if ((metrics.width == 0) || (annotate->gravity != NorthWestGravity))
+    /*
+      Per-line metrics are required whenever the line width matters
+      (alignment, decoration, undercolor box); otherwise the first line's
+      metrics may be reused for NorthWest gravity.
+    */
+    if ((metrics.width == 0) || (annotate->gravity != NorthWestGravity) ||
+        ((annotate->align != UndefinedAlign) &&
+         (annotate->align != LeftAlign)) ||
+        (annotate->decorate != NoDecoration) ||
+        (draw_info->undercolor.opacity != TransparentOpacity))
       (void) GetTypeMetrics(image,annotate,&metrics);
-    height=CastDoubleToUnsigned(metrics.ascent-metrics.descent+0.5);
-    if (height == 0)
+    /*
+      Line height is kept signed so a negative interline spacing works the
+      same on every architecture (a negative double cast to size_t is
+      undefined: it wraps on x86-64 but saturates to 0 on ARM).
+    */
+    height=floor(metrics.ascent-metrics.descent+0.5);
+    if (height <= 0.0)
       height=draw_info->pointsize;
-    height+=(size_t) floor(draw_info->interline_spacing+0.5);
+    height+=floor(draw_info->interline_spacing+0.5);
     switch (annotate->gravity)
     {
       case UndefinedGravity:
@@ -807,16 +828,19 @@ MagickExport MagickBooleanType GetMultilineTypeMetrics(Image *image,
   annotate_info->text=textlist[0];
   status=GetTypeMetrics(image,annotate_info,&extent);
   *metrics=extent;
-  height=(count*(size_t) (metrics->ascent-metrics->descent+
+  height=(count*floor(MagickMax(metrics->ascent-metrics->descent,0.0)+
     0.5)+(count-1)*draw_info->interline_spacing);
   size=(MagickSizeType) fabs(height);
-  if (AcquireMagickResource(HeightResource,size) == MagickFalse)
+  if ((status != MagickFalse) &&
+      ((AcquireMagickResource(HeightResource,size) == MagickFalse) ||
+       (AcquireMagickResource(WidthResource,(MagickSizeType)
+         fabs(extent.width)) == MagickFalse)))
     {
       (void) ThrowMagickException(&image->exception,GetMagickModule(),
         ImageError,"WidthOrHeightExceedsLimit","`%s'",image->filename);
       status=MagickFalse;
     }
-  else
+  if (status != MagickFalse)
     {
       for (i=1; i < (ssize_t) count; i++)
       {
@@ -1110,6 +1134,8 @@ static MagickBooleanType RenderType(Image *image,const DrawInfo *draw_info,
             Render with default system font.
           */
           annotate_info=CloneDrawInfo((ImageInfo *) NULL,draw_info);
+          if (annotate_info->font != (char *) NULL)
+            annotate_info->font=DestroyString(annotate_info->font);
           annotate_info->font=font;
           status=RenderFreetype(image,annotate_info,annotate_info->encoding,
             offset,metrics);
@@ -1253,10 +1279,13 @@ static size_t ComplexRaqmTextLayout(const Image *image,
   for (i=0; i < (ssize_t) extent; i++)
   {
     (*grapheme)[i].index=glyphs[i].index;
-    (*grapheme)[i].x_offset=(size_t) glyphs[i].x_offset;
-    (*grapheme)[i].x_advance=(size_t) glyphs[i].x_advance;
-    (*grapheme)[i].y_offset=(size_t) glyphs[i].y_offset;
-    (*grapheme)[i].y_advance=(size_t) glyphs[i].y_advance;
+    /*
+      Offsets and advances are signed (RTL text, marks below the baseline).
+    */
+    (*grapheme)[i].x_offset=(ssize_t) glyphs[i].x_offset;
+    (*grapheme)[i].x_advance=(ssize_t) glyphs[i].x_advance;
+    (*grapheme)[i].y_offset=(ssize_t) glyphs[i].y_offset;
+    (*grapheme)[i].y_advance=(ssize_t) glyphs[i].y_advance;
     (*grapheme)[i].cluster=glyphs[i].cluster;
   }
 
@@ -1328,16 +1357,19 @@ static void FTCloseStream(FT_Stream stream)
 static unsigned long FTReadStream(FT_Stream stream,unsigned long offset,
   unsigned char *buffer,unsigned long count)
 {
+  /*
+    FreeType passes an absolute offset with every call (FT_Stream_ReadAt does
+    not seek first), so always position the file before reading.  fseek()
+    takes a long, which is 32 bits on Windows, hence the LONG_MAX guard.
+  */
   FILE *file = (FILE *) stream->descriptor.pointer;
-  if (file == (FILE *) NULL)
-    return(0);
+  if ((file == (FILE *) NULL) || (offset > stream->size) ||
+      (offset > (unsigned long) LONG_MAX))
+    return(count == 0 ? 1UL : 0UL);
+  if (fseek(file,(long) offset,SEEK_SET) != 0)
+    return(count == 0 ? 1UL : 0UL);
   if (count == 0) /* seek operation */
-    {
-      if (offset > stream->size)
-        return(1);
-
-      return((unsigned long) fseek(file,(off_t) offset,SEEK_SET));
-    }
+    return(0);
   return((unsigned long) fread(buffer,1,count,file));
 }
 
@@ -1347,9 +1379,12 @@ static inline MagickBooleanType IsEmptyOutline(FT_Outline outline)
     MagickFalse);
 }
 
-static int TraceCubicBezier(FT_Vector *p,FT_Vector *q,FT_Vector *to,
-  DrawInfo *draw_info)
+static int TraceCubicBezier(const FT_Vector *p,const FT_Vector *q,
+  const FT_Vector *to,void *context)
 {
+  DrawInfo
+    *draw_info = (DrawInfo *) context;
+
   AffineMatrix
     affine;
 
@@ -1364,8 +1399,11 @@ static int TraceCubicBezier(FT_Vector *p,FT_Vector *q,FT_Vector *to,
   return(0);
 }
 
-static int TraceLineTo(FT_Vector *to,DrawInfo *draw_info)
+static int TraceLineTo(const FT_Vector *to,void *context)
 {
+  DrawInfo
+    *draw_info = (DrawInfo *) context;
+
   AffineMatrix
     affine;
 
@@ -1379,8 +1417,11 @@ static int TraceLineTo(FT_Vector *to,DrawInfo *draw_info)
   return(0);
 }
 
-static int TraceMoveTo(FT_Vector *to,DrawInfo *draw_info)
+static int TraceMoveTo(const FT_Vector *to,void *context)
 {
+  DrawInfo
+    *draw_info = (DrawInfo *) context;
+
   AffineMatrix
     affine;
 
@@ -1394,9 +1435,12 @@ static int TraceMoveTo(FT_Vector *to,DrawInfo *draw_info)
   return(0);
 }
 
-static int TraceQuadraticBezier(FT_Vector *control,FT_Vector *to,
-  DrawInfo *draw_info)
+static int TraceQuadraticBezier(const FT_Vector *control,
+  const FT_Vector *to,void *context)
 {
+  DrawInfo
+    *draw_info = (DrawInfo *) context;
+
   AffineMatrix
     affine;
 
@@ -1409,6 +1453,31 @@ static int TraceQuadraticBezier(FT_Vector *control,FT_Vector *to,
     to->y/64.0);
   (void) ConcatenateString(&draw_info->primitive,path);
   return(0);
+}
+
+static inline FT_Long CastDoubleToFTLong(const double value)
+{
+  /*
+    Round to nearest and clamp to a range that fits a 32-bit long (FT_Long
+    and FT_Fixed are 32 bits on Windows); out-of-range or NaN float-to-
+    integer casts are undefined and differ between x86 and ARM.
+  */
+  if (IsNaN(value) != 0)
+    return(0);
+  if (value >= 2147483647.0)
+    return((FT_Long) 2147483647L);
+  if (value <= -2147483647.0)
+    return((FT_Long) -2147483647L);
+  return((FT_Long) floor(value+0.5));
+}
+
+static inline FT_UInt CastDoubleToFTResolution(const double value)
+{
+  if ((IsNaN(value) != 0) || (value < 1.0))
+    return((FT_UInt) DefaultResolution);
+  if (value > 65535.0)
+    return((FT_UInt) 65535);
+  return((FT_UInt) floor(value+0.5));
 }
 
 static inline const char *FreetypeErrorMessage(FT_Error ft_status)
@@ -1581,13 +1650,31 @@ static MagickBooleanType RenderFreetype(Image *image,const DrawInfo *draw_info,
         args.pathname=ConstantString(image_info->filename);
         image_info=DestroyImageInfo(image_info);
      }
+  if ((args.pathname == (char *) NULL) || (*args.pathname == '\0'))
+    {
+      /*
+        No font was given and no default font is configured.
+      */
+      if (args.pathname != (char *) NULL)
+        args.pathname=DestroyString(args.pathname);
+      (void) FT_Done_FreeType(library);
+      (void) ThrowMagickException(exception,GetMagickModule(),TypeError,
+        "UnableToReadFont","`%s'",draw_info->font != (char *) NULL ?
+        draw_info->font : "default");
+      return(MagickFalse);
+    }
   /*
     Configure streaming interface.
   */
   stream=(FT_StreamRec *) AcquireCriticalMemory(sizeof(*stream));
   (void) memset(stream,0,sizeof(*stream));
-  if (stat(args.pathname,&attributes) == 0)
-    stream->size=attributes.st_size >= 0 ? (unsigned long)
+  /*
+    GetPathAttributes() handles UTF-8 paths on Windows; plain stat() does
+    not.  FreeType stream sizes are unsigned long (32 bits on Windows).
+  */
+  if (GetPathAttributes(args.pathname,&attributes) != MagickFalse)
+    stream->size=((attributes.st_size >= 0) && ((MagickSizeType)
+      attributes.st_size <= (MagickSizeType) ULONG_MAX)) ? (unsigned long)
       attributes.st_size : 0;
   stream->descriptor.pointer=fopen_utf8(args.pathname,"rb");
   stream->read=(&FTReadStream);
@@ -1624,22 +1711,19 @@ static MagickBooleanType RenderFreetype(Image *image,const DrawInfo *draw_info,
         encoding_type=FT_ENCODING_APPLE_ROMAN;
       if (LocaleCompare(encoding,"BIG5") == 0)
         encoding_type=FT_ENCODING_BIG5;
-#if defined(FT_ENCODING_PRC)
+      /*
+        FT_Encoding values are enumerators, not macros, so they cannot be
+        tested with #if defined(); these names exist in every FreeType 2
+        release (FT_ENCODING_GB2312 is kept as an alias of FT_ENCODING_PRC).
+      */
       if (LocaleCompare(encoding,"GB2312") == 0)
-        encoding_type=FT_ENCODING_PRC;
-#endif
-#if defined(FT_ENCODING_JOHAB)
+        encoding_type=FT_ENCODING_GB2312;
       if (LocaleCompare(encoding,"Johab") == 0)
         encoding_type=FT_ENCODING_JOHAB;
-#endif
-#if defined(FT_ENCODING_ADOBE_LATIN_1)
       if (LocaleCompare(encoding,"Latin-1") == 0)
         encoding_type=FT_ENCODING_ADOBE_LATIN_1;
-#endif
-#if defined(FT_ENCODING_ADOBE_LATIN_2)
       if (LocaleCompare(encoding,"Latin-2") == 0)
         encoding_type=FT_ENCODING_OLD_LATIN_2;
-#endif
       if (LocaleCompare(encoding,"None") == 0)
         encoding_type=FT_ENCODING_NONE;
       if (LocaleCompare(encoding,"SJIScode") == 0)
@@ -1681,9 +1765,10 @@ static MagickBooleanType RenderFreetype(Image *image,const DrawInfo *draw_info,
       if ((flags & SigmaValue) != 0)
         resolution.y=geometry_info.sigma;
     }
-  ft_status=FT_Set_Char_Size(face,(FT_F26Dot6) (64.0*draw_info->pointsize),
-    (FT_F26Dot6) (64.0*draw_info->pointsize),(FT_UInt) resolution.x,
-    (FT_UInt) resolution.y);
+  ft_status=FT_Set_Char_Size(face,(FT_F26Dot6) CastDoubleToFTLong(64.0*
+    draw_info->pointsize),(FT_F26Dot6) CastDoubleToFTLong(64.0*
+    draw_info->pointsize),CastDoubleToFTResolution(resolution.x),
+    CastDoubleToFTResolution(resolution.y));
   if (ft_status != 0)
     {
       (void) FT_Done_Face(face);
@@ -1768,10 +1853,10 @@ static MagickBooleanType RenderFreetype(Image *image,const DrawInfo *draw_info,
   affine.yy=65536L;
   if (draw_info->render != MagickFalse)
     {
-      affine.xx=(FT_Fixed) (65536L*draw_info->affine.sx+0.5);
-      affine.yx=(FT_Fixed) (-65536L*draw_info->affine.rx+0.5);
-      affine.xy=(FT_Fixed) (-65536L*draw_info->affine.ry+0.5);
-      affine.yy=(FT_Fixed) (65536L*draw_info->affine.sy+0.5);
+      affine.xx=(FT_Fixed) CastDoubleToFTLong(65536.0*draw_info->affine.sx);
+      affine.yx=(FT_Fixed) CastDoubleToFTLong(-65536.0*draw_info->affine.rx);
+      affine.xy=(FT_Fixed) CastDoubleToFTLong(-65536.0*draw_info->affine.ry);
+      affine.yy=(FT_Fixed) CastDoubleToFTLong(65536.0*draw_info->affine.sy);
     }
   annotate_info=CloneDrawInfo((ImageInfo *) NULL,draw_info);
   if (annotate_info->dash_pattern != (double *) NULL)
@@ -1825,7 +1910,7 @@ static MagickBooleanType RenderFreetype(Image *image,const DrawInfo *draw_info,
     if (glyph.id == 0)
       glyph.id=missing_glyph_id;
     if ((glyph.id != 0) && (last_glyph_id != 0))
-      origin.x+=(FT_Pos) (64.0*draw_info->kerning);
+      origin.x+=(FT_Pos) CastDoubleToFTLong(64.0*draw_info->kerning);
     glyph.origin=origin;
     glyph.origin.x+=grapheme[i].x_offset;
     glyph.origin.y+=grapheme[i].y_offset;
@@ -1840,13 +1925,27 @@ static MagickBooleanType RenderFreetype(Image *image,const DrawInfo *draw_info,
     ft_status=FT_Get_Glyph(face->glyph,&glyph.image);
     if (ft_status != 0)
       continue;
-    outline=((FT_OutlineGlyph) glyph.image)->outline;
-    if ((glyph.image->format != FT_GLYPH_FORMAT_OUTLINE) &&
-        (IsEmptyOutline(outline) == MagickFalse))
-      continue;
-    ft_status=FT_Outline_Get_BBox(&outline,&bounds);
-    if (ft_status != 0)
-      continue;
+    /*
+      Only an outline glyph may be viewed as an FT_OutlineGlyph; embedded
+      bitmap glyphs (bitmap fonts, emoji and CJK strikes) have a different
+      layout, and reading them as outlines gave garbage, endian-dependent
+      results or a crash.  Bitmap glyphs get their box from FT_Glyph_Get_CBox
+      and an empty outline, so they are never traced.
+    */
+    (void) memset(&outline,0,sizeof(outline));
+    (void) memset(&bounds,0,sizeof(bounds));
+    if (glyph.image->format == FT_GLYPH_FORMAT_OUTLINE)
+      {
+        outline=((FT_OutlineGlyph) glyph.image)->outline;
+        ft_status=FT_Outline_Get_BBox(&outline,&bounds);
+        if (ft_status != 0)
+          continue;
+      }
+    else
+      if (glyph.image->format == FT_GLYPH_FORMAT_BITMAP)
+        FT_Glyph_Get_CBox(glyph.image,FT_GLYPH_BBOX_UNSCALED,&bounds);
+      else
+        continue;
     if ((bounds.xMin < metrics->bounds.x1) && (bounds.xMin != 0))
       metrics->bounds.x1=(double) bounds.xMin;
     if ((bounds.yMin < metrics->bounds.y1) && (bounds.yMin != 0))
@@ -1879,7 +1978,13 @@ static MagickBooleanType RenderFreetype(Image *image,const DrawInfo *draw_info,
     if (bitmap->bitmap.pixel_mode == ft_pixel_mode_mono)
       point.x+=(origin.x/64.0);
     point.y=offset->y-bitmap->top;
-    if (draw_info->render != MagickFalse)
+    /*
+      Only gray and mono coverage maps can be composited below; other pixel
+      modes (e.g. BGRA color emoji) would otherwise be painted as solid boxes.
+    */
+    if ((draw_info->render != MagickFalse) &&
+        ((bitmap->bitmap.pixel_mode == ft_pixel_mode_grays) ||
+         (bitmap->bitmap.pixel_mode == ft_pixel_mode_mono)))
       {
         CacheView
           *image_view;
@@ -1954,8 +2059,8 @@ static MagickBooleanType RenderFreetype(Image *image,const DrawInfo *draw_info,
             if (bitmap->bitmap.buffer != (unsigned char *) NULL)
               {
                 if (bitmap->bitmap.pixel_mode == ft_pixel_mode_grays)
-                  fill_opacity=(MagickRealType) (p[n])/(
-                    bitmap->bitmap.num_grays-1);
+                  fill_opacity=(MagickRealType) p[n]*MagickSafeReciprocal(
+                    (double) bitmap->bitmap.num_grays-1.0);
                 else
                   if (bitmap->bitmap.pixel_mode == ft_pixel_mode_mono)
                     fill_opacity=((p[(x >> 3)+y*bitmap->bitmap.pitch] &
@@ -2020,7 +2125,8 @@ static MagickBooleanType RenderFreetype(Image *image,const DrawInfo *draw_info,
     if ((fabs(draw_info->interword_spacing) >= MagickEpsilon) &&
         (IsUTFSpace(GetUTFCode(p+grapheme[i].cluster)) != MagickFalse) &&
         (IsUTFSpace(code) == MagickFalse))
-      origin.x+=(FT_Pos) (64.0*draw_info->interword_spacing);
+      origin.x+=(FT_Pos) CastDoubleToFTLong(64.0*
+        draw_info->interword_spacing);
     else
       if (i == last_character)
         origin.x+=MagickMax((FT_Pos) grapheme[i].x_advance,bounds.xMax);
@@ -2281,8 +2387,8 @@ static MagickBooleanType RenderPostscript(Image *image,
   metrics->pixels_per_em.y=metrics->pixels_per_em.x;
   metrics->ascent=metrics->pixels_per_em.y;
   metrics->descent=metrics->pixels_per_em.y/-5.0;
-  metrics->width=(double) annotate_image->columns/
-    ExpandAffine(&draw_info->affine);
+  metrics->width=(double) annotate_image->columns*
+    MagickSafeReciprocal(ExpandAffine(&draw_info->affine));
   metrics->height=floor(metrics->ascent-metrics->descent+0.5);
   metrics->max_advance=metrics->pixels_per_em.x;
   metrics->bounds.x1=0.0;
