@@ -59,8 +59,13 @@
 */
 struct SemaphoreInfo
 {
+#if defined(MAGICKCORE_OPENMP_SUPPORT)
+  omp_lock_t
+    mutex;  /* sized for the OpenMP runtime, not the native mutex type */
+#else
   MagickMutexType
     mutex;
+#endif
 
   MagickThreadType
     id;
@@ -76,7 +81,7 @@ struct SemaphoreInfo
   Cache-line aligned allocation for semaphores (avoids false sharing).
 */
 #define AlignedExtent(size,alignment) \
-  (((size)+((alignment)-1)) & (size_t) ~((alignment)-1))
+  (((size)+((alignment)-1)) & (size_t) ~((size_t) (alignment)-1))
 
 static void *AcquireSemaphoreMemory(const size_t count,const size_t quantum)
 {
@@ -101,15 +106,26 @@ static void *AcquireSemaphoreMemory(const size_t count,const size_t quantum)
     }
   memory=NULL;
   alignment=CACHE_LINE_SIZE;
-  if ((alignment < sizeof(void *)) || (size > (((size_t) -1)-alignment)))
+  if ((alignment < sizeof(void *)) || ((alignment & (alignment-1)) != 0) ||
+      ((alignment % sizeof(void *)) != 0) ||
+      (size > (((size_t) -1)-alignment)))
     {
       errno=ENOMEM;
       return((void *) NULL);
     }
   extent=AlignedExtent(size,alignment);
 #if defined(MAGICKCORE_HAVE_POSIX_MEMALIGN)
-  if (posix_memalign(&memory,alignment,extent) != 0)
-    memory=NULL;
+  {
+    int
+      status;
+
+    status=posix_memalign(&memory,alignment,extent);
+    if (status != 0)
+      {
+        errno=status;
+        memory=NULL;
+      }
+  }
 #elif defined(MAGICKCORE_HAVE__ALIGNED_MALLOC)
   memory=_aligned_malloc(extent,alignment);
 #else
@@ -220,7 +236,7 @@ MagickExport SemaphoreInfo *AllocateSemaphoreInfo(void)
     Initialize the semaphore.
   */
 #if defined(MAGICKCORE_OPENMP_SUPPORT)
-  omp_init_lock((omp_lock_t *) &semaphore_info->mutex);
+  omp_init_lock(&semaphore_info->mutex);
 #elif defined(MAGICKCORE_THREAD_SUPPORT)
   {
     int
@@ -308,6 +324,9 @@ MagickExport void LockSemaphoreInfo(SemaphoreInfo *semaphore_info)
   assert(semaphore_info != (SemaphoreInfo *) NULL);
   assert(semaphore_info->signature == MagickCoreSignature);
 #if defined(MAGICKCORE_DEBUG)
+  /*
+    Advisory only: these fields are read before the lock is held.
+  */
   if ((semaphore_info->reference_count > 0) &&
       (IsMagickThreadEqual(semaphore_info->id) != MagickFalse))
     {
@@ -316,7 +335,7 @@ MagickExport void LockSemaphoreInfo(SemaphoreInfo *semaphore_info)
     }
 #endif
 #if defined(MAGICKCORE_OPENMP_SUPPORT)
-  omp_set_lock((omp_lock_t *) &semaphore_info->mutex);
+  omp_set_lock(&semaphore_info->mutex);
 #elif defined(MAGICKCORE_THREAD_SUPPORT)
   {
     int
@@ -369,7 +388,7 @@ MagickExport void DestroySemaphoreInfo(SemaphoreInfo **semaphore_info)
     {
       assert((*semaphore_info)->signature == MagickCoreSignature);
 #if defined(MAGICKCORE_OPENMP_SUPPORT)
-      omp_destroy_lock((omp_lock_t *) &(*semaphore_info)->mutex);
+      omp_destroy_lock(&(*semaphore_info)->mutex);
 #elif defined(MAGICKCORE_THREAD_SUPPORT)
       {
         int
@@ -478,7 +497,7 @@ MagickExport void UnlockSemaphoreInfo(SemaphoreInfo *semaphore_info)
   semaphore_info->reference_count--;
 #endif
 #if defined(MAGICKCORE_OPENMP_SUPPORT)
-  omp_unset_lock((omp_lock_t *) &semaphore_info->mutex);
+  omp_unset_lock(&semaphore_info->mutex);
 #elif defined(MAGICKCORE_THREAD_SUPPORT)
   {
     int

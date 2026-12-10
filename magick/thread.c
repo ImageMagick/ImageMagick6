@@ -65,8 +65,13 @@ MagickExport MagickBooleanType MagickCreateThreadKey(MagickThreadKey *key)
   *key=TlsAlloc();
   return(*key != TLS_OUT_OF_INDEXES ? MagickTrue : MagickFalse);
 #else
-  *key=AcquireMagickMemory(sizeof(key));
-  return(*key != (void *) NULL ? MagickTrue : MagickFalse);
+  if (key == (MagickThreadKey *) NULL)
+    return(MagickFalse);
+  *key=AcquireMagickMemory(sizeof(void *));
+  if (*key == (void *) NULL)
+    return(MagickFalse);
+  *((void **) *key)=(void *) NULL;
+  return(MagickTrue);
 #endif
 }
 
@@ -78,6 +83,8 @@ MagickExport MagickBooleanType MagickDeleteThreadKey(MagickThreadKey key)
 #elif defined(MAGICKCORE_WINDOWS_SUPPORT)
   return(TlsFree(key) != 0 ? MagickTrue : MagickFalse);
 #else
+  if (key == (MagickThreadKey) NULL)
+    return(MagickFalse);
   key=(MagickThreadKey) RelinquishMagickMemory(key);
   return(MagickTrue);
 #endif
@@ -91,7 +98,9 @@ MagickExport void *MagickGetThreadValue(MagickThreadKey key)
 #elif defined(MAGICKCORE_WINDOWS_SUPPORT)
   return(TlsGetValue(key));
 #else
-  return((void *) key);
+  if (key == (MagickThreadKey) NULL)
+    return((void *) NULL);
+  return(*((void **) key));
 #endif
 }
 
@@ -104,7 +113,9 @@ MagickExport MagickBooleanType MagickSetThreadValue(MagickThreadKey key,
 #elif defined(MAGICKCORE_WINDOWS_SUPPORT)
   return(TlsSetValue(key,(void *) value) != 0 ? MagickTrue : MagickFalse);
 #else
-  key=(void *) value;
+  if (key == (MagickThreadKey) NULL)
+    return(MagickFalse);
+  *((void **) key)=(void *) value;
   return(MagickTrue);
 #endif
 }
@@ -148,19 +159,25 @@ MagickExport MagickBooleanType CreateMagickThreadKey(MagickThreadKey *key,
     MagickThreadValue
       **keys;
 
+    if (key == (MagickThreadKey *) NULL)
+      return(MagickFalse);
     keys=(MagickThreadValue **) key;
     *keys=(MagickThreadValue *) AcquireMagickMemory(sizeof(**keys));
     if (*keys != (MagickThreadValue *) NULL)
       {
         (*keys)->number_threads=GetOpenMPMaximumThreads();
+        if ((*keys)->number_threads == 0)
+          (*keys)->number_threads=1;
         (*keys)->values=(void **) AcquireQuantumMemory((*keys)->number_threads,
           sizeof(void *));
         if ((*keys)->values == (void **) NULL)
           *keys=(MagickThreadValue *) RelinquishMagickMemory(*keys);
         else
-          (void) memset((*keys)->values,0,(*keys)->number_threads*
-            sizeof(void *));
-        (*keys)->destructor=destructor;
+          {
+            (void) memset((*keys)->values,0,(*keys)->number_threads*
+              sizeof(void *));
+            (*keys)->destructor=destructor;
+          }
       }
     return((*keys != (MagickThreadValue *) NULL) ? MagickTrue : MagickFalse);
   }
@@ -204,13 +221,16 @@ MagickExport MagickBooleanType DeleteMagickThreadKey(MagickThreadKey key)
       i;
 
     keys=(MagickThreadValue *) key;
+    if (keys == (MagickThreadValue *) NULL)
+      return(MagickFalse);
     for (i=0; i < (ssize_t) keys->number_threads; i++)
-      if ((keys->destructor != (void *) NULL) &&
+      if ((keys->destructor != (void (*)(void *)) NULL) &&
           (keys->values[i] != (void *) NULL))
         {
           keys->destructor(keys->values[i]);
           keys->values[i]=(void *) NULL;
         }
+    keys->values=(void **) RelinquishMagickMemory(keys->values);
     keys=(MagickThreadValue *) RelinquishMagickMemory(keys);
   }
   return(MagickTrue);
@@ -251,8 +271,14 @@ MagickExport void *GetMagickThreadValue(MagickThreadKey key)
     MagickThreadValue
       *keys;
 
+    size_t
+      id;
+
     keys=(MagickThreadValue *) key;
-    return(keys->values[GetOpenMPThreadId()]);
+    id=(size_t) GetOpenMPThreadId();
+    if ((keys == (MagickThreadValue *) NULL) || (id >= keys->number_threads))
+      return((void *) NULL);
+    return(keys->values[id]);
   }
 #endif
 }
@@ -295,8 +321,14 @@ MagickExport MagickBooleanType SetMagickThreadValue(MagickThreadKey key,
     MagickThreadValue
       *keys;
 
+    size_t
+      id;
+
     keys=(MagickThreadValue *) key;
-    keys->values[GetOpenMPThreadId()]=(void *) value;
+    id=(size_t) GetOpenMPThreadId();
+    if ((keys == (MagickThreadValue *) NULL) || (id >= keys->number_threads))
+      return(MagickFalse);
+    keys->values[id]=(void *) value;
   }
   return(MagickTrue);
 #endif
