@@ -620,13 +620,13 @@ static MagickBooleanType ClipPixelCacheNexus(Image *image,
   cache_info=(CacheInfo *) image->cache;
   if (cache_info == (Cache) NULL)
     return(MagickFalse);
+  if (nexus_info->virtual_nexus == (NexusInfo *) NULL)
+    return(MagickFalse);
   clip_nexus=AcquirePixelCacheNexus(1);
   p=GetAuthenticPixelCacheNexus(image,nexus_info->region.x,nexus_info->region.y,
     nexus_info->region.width,nexus_info->region.height,
     nexus_info->virtual_nexus,exception);
-  indexes=nexus_info->virtual_nexus->indexes;
   q=nexus_info->pixels;
-  nexus_indexes=nexus_info->indexes;
   r=GetVirtualPixelCacheNexus(image->clip_mask,MaskVirtualPixelMethod,
     nexus_info->region.x,nexus_info->region.y,nexus_info->region.width,
     nexus_info->region.height,clip_nexus[0],exception);
@@ -636,6 +636,8 @@ static MagickBooleanType ClipPixelCacheNexus(Image *image,
       clip_nexus=DestroyPixelCacheNexus(clip_nexus,1);
       return(MagickFalse);
     }
+  indexes=nexus_info->virtual_nexus->indexes;
+  nexus_indexes=nexus_info->indexes;
   n=0;
   for (y=0; y < (ssize_t) nexus_info->region.height; y++)
   {
@@ -660,7 +662,9 @@ static MagickBooleanType ClipPixelCacheNexus(Image *image,
             GetPixelOpacity(p),(MagickRealType) q->blue,(MagickRealType)
             GetPixelOpacity(q)));
           SetPixelOpacity(q,GetPixelOpacity(p));
-          if (cache_info->active_index_channel != MagickFalse)
+          if ((cache_info->active_index_channel != MagickFalse) &&
+              (indexes != (IndexPacket *) NULL) &&
+              (nexus_indexes != (IndexPacket *) NULL))
             SetPixelIndex(nexus_indexes+n,GetPixelIndex(indexes+n));
         }
       p++;
@@ -878,6 +882,13 @@ static inline int GetCacheNumberThreads(const CacheInfo *source,
   if (((source->type != MemoryCache) && (source->type != MapCache)) ||
       ((destination->type != MemoryCache) && (destination->type != MapCache)))
     number_threads=MagickMin(number_threads,4);
+  /*
+    Never exceed the nexus arrays indexed by OpenMP thread id.
+  */
+  number_threads=MagickMin(number_threads,source->number_threads);
+  number_threads=MagickMin(number_threads,destination->number_threads);
+  if (number_threads == 0)
+    number_threads=1;
   return((int) number_threads);
 }
 
@@ -930,7 +941,8 @@ static MagickBooleanType ClonePixelCacheRepository(
               sizeof(*cache_info->indexes));
           return(MagickTrue);
         }
-      if ((cache_info->type == DiskCache) && (clone_info->type == DiskCache))
+      if ((cache_info->type == DiskCache) && (clone_info->type == DiskCache) &&
+          (cache_info->offset == 0) && (clone_info->offset == 0))
         return(ClonePixelCacheOnDisk(cache_info,clone_info,exception));
     }
   /*
@@ -3718,22 +3730,24 @@ static MagickBooleanType MaskPixelCacheNexus(Image *image,NexusInfo *nexus_info,
   cache_info=(CacheInfo *) image->cache;
   if (cache_info == (Cache) NULL)
     return(MagickFalse);
+  if (nexus_info->virtual_nexus == (NexusInfo *) NULL)
+    return(MagickFalse);
   mask_nexus=AcquirePixelCacheNexus(1);
   p=GetAuthenticPixelCacheNexus(image,nexus_info->region.x,nexus_info->region.y,
     nexus_info->region.width,nexus_info->region.height,
     nexus_info->virtual_nexus,exception);
-  indexes=nexus_info->virtual_nexus->indexes;
   q=nexus_info->pixels;
-  nexus_indexes=nexus_info->indexes;
   r=GetVirtualPixelCacheNexus(image->mask,MaskVirtualPixelMethod,
     nexus_info->region.x,nexus_info->region.y,nexus_info->region.width,
-    nexus_info->region.height,mask_nexus[0],&image->exception);
+    nexus_info->region.height,mask_nexus[0],exception);
   if ((p == (PixelPacket *) NULL) || (q == (PixelPacket *) NULL) ||
       (r == (const PixelPacket *) NULL))
     {
       mask_nexus=DestroyPixelCacheNexus(mask_nexus,1);
       return(MagickFalse);
     }
+  indexes=nexus_info->virtual_nexus->indexes;
+  nexus_indexes=nexus_info->indexes;
   n=0;
   GetMagickPixelPacket(image,&alpha);
   GetMagickPixelPacket(image,&beta);
@@ -3744,15 +3758,19 @@ static MagickBooleanType MaskPixelCacheNexus(Image *image,NexusInfo *nexus_info,
 
     for (x=0; x < (ssize_t) nexus_info->region.width; x++)
     {
-      SetMagickPixelPacket(image,p,indexes+n,&alpha);
-      SetMagickPixelPacket(image,q,nexus_indexes+n,&beta);
+      SetMagickPixelPacket(image,p,indexes != (IndexPacket *) NULL ?
+        indexes+n : (IndexPacket *) NULL,&alpha);
+      SetMagickPixelPacket(image,q,nexus_indexes != (IndexPacket *) NULL ?
+        nexus_indexes+n : (IndexPacket *) NULL,&beta);
       ApplyPixelCompositeMask(&beta,GetPixelIntensity(image,r),&alpha,
         alpha.opacity,&beta);
       SetPixelRed(q,ClampToQuantum(beta.red));
       SetPixelGreen(q,ClampToQuantum(beta.green));
       SetPixelBlue(q,ClampToQuantum(beta.blue));
       SetPixelOpacity(q,ClampToQuantum(beta.opacity));
-      if (cache_info->active_index_channel != MagickFalse)
+      if ((cache_info->active_index_channel != MagickFalse) &&
+          (indexes != (IndexPacket *) NULL) &&
+          (nexus_indexes != (IndexPacket *) NULL))
         SetPixelIndex(nexus_indexes+n,GetPixelIndex(indexes+n));
       p++;
       q++;
@@ -3961,8 +3979,40 @@ static MagickBooleanType SetPixelCacheExtent(Image *image,MagickSizeType length)
         return(MagickFalse);
 #if defined(MAGICKCORE_HAVE_POSIX_FALLOCATE)
       if (cache_info->synchronize != MagickFalse)
-        if (posix_fallocate(cache_info->file,offset,extent-offset) != 0)
-          return(MagickFalse);
+        {
+          int
+            error;
+
+          error=posix_fallocate(cache_info->file,offset,extent-offset);
+          if (error != 0)
+            {
+              MagickBooleanType
+                unsupported = MagickFalse;
+
+              /*
+                Preallocation is only an optimization: tolerate filesystems
+                that do not support it (the file was already extended).
+              */
+#if defined(EINVAL)
+              if (error == EINVAL)
+                unsupported=MagickTrue;
+#endif
+#if defined(EOPNOTSUPP)
+              if (error == EOPNOTSUPP)
+                unsupported=MagickTrue;
+#endif
+#if defined(ENOTSUP)
+              if (error == ENOTSUP)
+                unsupported=MagickTrue;
+#endif
+#if defined(ENOSYS)
+              if (error == ENOSYS)
+                unsupported=MagickTrue;
+#endif
+              if (unsupported == MagickFalse)
+                return(MagickFalse);
+            }
+        }
 #endif
     }
   offset=(MagickOffsetType) lseek(cache_info->file,0,SEEK_SET);
@@ -4879,13 +4929,19 @@ static MagickBooleanType ReadPixelCacheIndexes(
     return(MagickFalse);
   if (nexus_info->authentic_pixel_cache != MagickFalse)
     return(MagickTrue);
+  if (nexus_info->indexes == (IndexPacket *) NULL)
+    return(MagickFalse);
   if (IsValidPixelOffset(nexus_info->region.y,cache_info->columns) == MagickFalse)
     return(MagickFalse);
-  offset=nexus_info->region.y*(MagickOffsetType) cache_info->columns+
-    nexus_info->region.x;
+  offset=nexus_info->region.y*(MagickOffsetType) cache_info->columns;
+  if (IsOffsetOverflow(offset,nexus_info->region.x) == MagickFalse)
+    return(MagickFalse);
+  offset+=nexus_info->region.x;
   length=(MagickSizeType) nexus_info->region.width*sizeof(IndexPacket);
   rows=nexus_info->region.height;
   extent=length*rows;
+  if ((extent == 0) || ((extent/length) != rows))
+    return(MagickFalse);
   q=nexus_info->indexes;
   y=0;
   switch (cache_info->type)

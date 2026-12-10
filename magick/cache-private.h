@@ -254,6 +254,8 @@ static inline MagickBooleanType IsValidPixelOffset(const ssize_t x,
 {
   if (extent == 0)
     return(MagickTrue);
+  if (extent > (size_t) MAGICK_SSIZE_MAX)
+    return(MagickFalse);  /* a negative divisor would invert the bounds */
   if ((x >= (ssize_t) (MAGICK_SSIZE_MAX/(ssize_t) extent)) ||
       (x <= (ssize_t) (MAGICK_SSIZE_MIN/(ssize_t) extent)))
     return(MagickFalse);

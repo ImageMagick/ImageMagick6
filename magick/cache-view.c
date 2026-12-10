@@ -226,6 +226,8 @@ MagickExport CacheView *CloneCacheView(const CacheView *cache_view)
   clone_view->virtual_pixel_method=cache_view->virtual_pixel_method;
   clone_view->debug=cache_view->debug;
   clone_view->signature=MagickCoreSignature;
+  if (clone_view->nexus_info == (NexusInfo **) NULL)
+    ThrowFatalException(CacheFatalError,"UnableToCloneCacheView");
   return(clone_view);
 }
 
@@ -391,10 +393,23 @@ MagickExport ExceptionInfo *GetCacheViewException(const CacheView *cache_view)
 %    o cache_view: the cache view.
 %
 */
+
+static inline NexusInfo *GetCacheViewNexus(const CacheView *magick_restrict cache_view,
+  const int id)
+{
+  if ((id < 0) || ((size_t) id >= cache_view->number_threads) ||
+      (cache_view->nexus_info == (NexusInfo **) NULL))
+    return((NexusInfo *) NULL);
+  return(cache_view->nexus_info[id]);
+}
+
 MagickExport MagickSizeType GetCacheViewExtent(const CacheView *cache_view)
 {
   const int
     id = GetOpenMPThreadId();
+
+  NexusInfo
+    *magick_restrict nexus_info;
 
   assert(cache_view != (CacheView *) NULL);
   assert(cache_view->signature == MagickCoreSignature);
@@ -403,8 +418,10 @@ MagickExport MagickSizeType GetCacheViewExtent(const CacheView *cache_view)
       cache_view->image->filename);
   assert(cache_view->image->cache != (Cache) NULL);
   assert(id < (int) cache_view->number_threads);
-  return(GetPixelCacheNexusExtent(cache_view->image->cache,
-    cache_view->nexus_info[id]));
+  nexus_info=GetCacheViewNexus(cache_view,id);
+  if (nexus_info == (NexusInfo *) NULL)
+    return(0);
+  return(GetPixelCacheNexusExtent(cache_view->image->cache,nexus_info));
 }
 
 /*
@@ -469,6 +486,15 @@ MagickExport ClassType GetCacheViewStorageClass(const CacheView *cache_view)
 %      pixels.
 %
 */
+
+static inline void ThrowCacheViewNexusException(const CacheView *magick_restrict cache_view,
+  ExceptionInfo *exception)
+{
+  if (exception != (ExceptionInfo *) NULL)
+    (void) ThrowMagickException(exception,GetMagickModule(),CacheError,
+      "UnableToGetCacheNexus","`%s'",cache_view->image->filename);
+}
+
 MagickExport PixelPacket *GetCacheViewAuthenticPixels(CacheView *cache_view,
   const ssize_t x,const ssize_t y,const size_t columns,const size_t rows,
   ExceptionInfo *exception)
@@ -476,11 +502,20 @@ MagickExport PixelPacket *GetCacheViewAuthenticPixels(CacheView *cache_view,
   const int
     id = GetOpenMPThreadId();
 
+  NexusInfo
+    *magick_restrict nexus_info;
+
   assert(cache_view != (CacheView *) NULL);
   assert(cache_view->signature == MagickCoreSignature);
   assert(id < (int) cache_view->number_threads);
+  nexus_info=GetCacheViewNexus(cache_view,id);
+  if (nexus_info == (NexusInfo *) NULL)
+    {
+      ThrowCacheViewNexusException(cache_view,exception);
+      return((PixelPacket *) NULL);
+    }
   return(GetAuthenticPixelCacheNexus(cache_view->image,x,y,columns,rows,
-    cache_view->nexus_info[id],exception));
+    nexus_info,exception));
 }
 
 /*
@@ -521,6 +556,9 @@ MagickExport MagickBooleanType GetOneCacheViewAuthenticPixel(
   const int
     id = GetOpenMPThreadId();
 
+  NexusInfo
+    *magick_restrict nexus_info;
+
   PixelPacket
     *magick_restrict pixels;
 
@@ -528,8 +566,14 @@ MagickExport MagickBooleanType GetOneCacheViewAuthenticPixel(
   assert(cache_view->signature == MagickCoreSignature);
   *pixel=cache_view->image->background_color;
   assert(id < (int) cache_view->number_threads);
-  pixels=GetAuthenticPixelCacheNexus(cache_view->image,x,y,1,1,
-    cache_view->nexus_info[id],exception);
+  nexus_info=GetCacheViewNexus(cache_view,id);
+  if (nexus_info == (NexusInfo *) NULL)
+    {
+      ThrowCacheViewNexusException(cache_view,exception);
+      return(MagickFalse);
+    }
+  pixels=GetAuthenticPixelCacheNexus(cache_view->image,x,y,1,1,nexus_info,
+    exception);
   if (pixels == (const PixelPacket *) NULL)
     return(MagickFalse);
   *pixel=(*pixels);
@@ -565,11 +609,17 @@ MagickExport IndexPacket *GetCacheViewAuthenticIndexQueue(CacheView *cache_view)
   const int
     id = GetOpenMPThreadId();
 
+  NexusInfo
+    *magick_restrict nexus_info;
+
   assert(cache_view != (CacheView *) NULL);
   assert(cache_view->signature == MagickCoreSignature);
   assert(cache_view->image->cache != (Cache) NULL);
   assert(id < (int) cache_view->number_threads);
-  return(cache_view->nexus_info[id]->indexes);
+  nexus_info=GetCacheViewNexus(cache_view,id);
+  if (nexus_info == (NexusInfo *) NULL)
+    return((IndexPacket *) NULL);
+  return(nexus_info->indexes);
 }
 
 /*
@@ -602,11 +652,17 @@ MagickExport PixelPacket *GetCacheViewAuthenticPixelQueue(CacheView *cache_view)
   const int
     id = GetOpenMPThreadId();
 
+  NexusInfo
+    *magick_restrict nexus_info;
+
   assert(cache_view != (CacheView *) NULL);
   assert(cache_view->signature == MagickCoreSignature);
   assert(cache_view->image->cache != (Cache) NULL);
   assert(id < (int) cache_view->number_threads);
-  return(cache_view->nexus_info[id]->pixels);
+  nexus_info=GetCacheViewNexus(cache_view,id);
+  if (nexus_info == (NexusInfo *) NULL)
+    return((PixelPacket *) NULL);
+  return(nexus_info->pixels);
 }
 
 /*
@@ -640,12 +696,17 @@ MagickExport const IndexPacket *GetCacheViewVirtualIndexQueue(
   const int
     id = GetOpenMPThreadId();
 
+  NexusInfo
+    *magick_restrict nexus_info;
+
   assert(cache_view != (const CacheView *) NULL);
   assert(cache_view->signature == MagickCoreSignature);
   assert(cache_view->image->cache != (Cache) NULL);
   assert(id < (int) cache_view->number_threads);
-  return(GetVirtualIndexesFromNexus(cache_view->image->cache,
-    cache_view->nexus_info[id]));
+  nexus_info=GetCacheViewNexus(cache_view,id);
+  if (nexus_info == (NexusInfo *) NULL)
+    return((const IndexPacket *) NULL);
+  return(GetVirtualIndexesFromNexus(cache_view->image->cache,nexus_info));
 }
 
 /*
@@ -679,12 +740,17 @@ MagickExport const PixelPacket *GetCacheViewVirtualPixelQueue(
   const int
     id = GetOpenMPThreadId();
 
+  NexusInfo
+    *magick_restrict nexus_info;
+
   assert(cache_view != (const CacheView *) NULL);
   assert(cache_view->signature == MagickCoreSignature);
   assert(cache_view->image->cache != (Cache) NULL);
   assert(id < (int) cache_view->number_threads);
-  return(GetVirtualPixelsNexus(cache_view->image->cache,
-    cache_view->nexus_info[id]));
+  nexus_info=GetCacheViewNexus(cache_view,id);
+  if (nexus_info == (NexusInfo *) NULL)
+    return((const PixelPacket *) NULL);
+  return(GetVirtualPixelsNexus(cache_view->image->cache,nexus_info));
 }
 
 /*
@@ -726,12 +792,20 @@ MagickExport const PixelPacket *GetCacheViewVirtualPixels(
   const int
     id = GetOpenMPThreadId();
 
+  NexusInfo
+    *magick_restrict nexus_info;
+
   assert(cache_view != (CacheView *) NULL);
   assert(cache_view->signature == MagickCoreSignature);
   assert(id < (int) cache_view->number_threads);
+  nexus_info=GetCacheViewNexus(cache_view,id);
+  if (nexus_info == (NexusInfo *) NULL)
+    {
+      ThrowCacheViewNexusException(cache_view,exception);
+      return((const PixelPacket *) NULL);
+    }
   return(GetVirtualPixelCacheNexus(cache_view->image,
-    cache_view->virtual_pixel_method,x,y,columns,rows,
-    cache_view->nexus_info[id],exception));
+    cache_view->virtual_pixel_method,x,y,columns,rows,nexus_info,exception));
 }
 
 /*
@@ -773,6 +847,9 @@ MagickExport MagickBooleanType GetOneCacheViewVirtualPixel(
   const int
     id = GetOpenMPThreadId();
 
+  NexusInfo
+    *magick_restrict nexus_info;
+
   const PixelPacket
     *magick_restrict pixels;
 
@@ -780,9 +857,14 @@ MagickExport MagickBooleanType GetOneCacheViewVirtualPixel(
   assert(cache_view->signature == MagickCoreSignature);
   *pixel=cache_view->image->background_color;
   assert(id < (int) cache_view->number_threads);
+  nexus_info=GetCacheViewNexus(cache_view,id);
+  if (nexus_info == (NexusInfo *) NULL)
+    {
+      ThrowCacheViewNexusException(cache_view,exception);
+      return(MagickFalse);
+    }
   pixels=GetVirtualPixelCacheNexus(cache_view->image,
-    cache_view->virtual_pixel_method,x,y,1,1,cache_view->nexus_info[id],
-    exception);
+    cache_view->virtual_pixel_method,x,y,1,1,nexus_info,exception);
   if (pixels == (const PixelPacket *) NULL)
     return(MagickFalse);
   *pixel=(*pixels);
@@ -832,6 +914,9 @@ MagickExport MagickBooleanType GetOneCacheViewVirtualMethodPixel(
   const int
     id = GetOpenMPThreadId();
 
+  NexusInfo
+    *magick_restrict nexus_info;
+
   const PixelPacket
     *magick_restrict pixels;
 
@@ -839,8 +924,14 @@ MagickExport MagickBooleanType GetOneCacheViewVirtualMethodPixel(
   assert(cache_view->signature == MagickCoreSignature);
   *pixel=cache_view->image->background_color;
   assert(id < (int) cache_view->number_threads);
+  nexus_info=GetCacheViewNexus(cache_view,id);
+  if (nexus_info == (NexusInfo *) NULL)
+    {
+      ThrowCacheViewNexusException(cache_view,exception);
+      return(MagickFalse);
+    }
   pixels=GetVirtualPixelCacheNexus(cache_view->image,virtual_pixel_method,x,y,1,
-    1,cache_view->nexus_info[id],exception);
+    1,nexus_info,exception);
   if (pixels == (const PixelPacket *) NULL)
     return(MagickFalse);
   *pixel=(*pixels);
@@ -886,11 +977,20 @@ MagickExport PixelPacket *QueueCacheViewAuthenticPixels(CacheView *cache_view,
   const int
     id = GetOpenMPThreadId();
 
+  NexusInfo
+    *magick_restrict nexus_info;
+
   assert(cache_view != (CacheView *) NULL);
   assert(cache_view->signature == MagickCoreSignature);
   assert(id < (int) cache_view->number_threads);
+  nexus_info=GetCacheViewNexus(cache_view,id);
+  if (nexus_info == (NexusInfo *) NULL)
+    {
+      ThrowCacheViewNexusException(cache_view,exception);
+      return((PixelPacket *) NULL);
+    }
   return(QueueAuthenticPixelCacheNexus(cache_view->image,x,y,columns,rows,
-    MagickFalse,cache_view->nexus_info[id],exception));
+    MagickFalse,nexus_info,exception));
 }
 
 /*
@@ -1002,9 +1102,17 @@ MagickExport MagickBooleanType SyncCacheViewAuthenticPixels(
   const int
     id = GetOpenMPThreadId();
 
+  NexusInfo
+    *magick_restrict nexus_info;
+
   assert(cache_view != (CacheView *) NULL);
   assert(cache_view->signature == MagickCoreSignature);
   assert(id < (int) cache_view->number_threads);
-  return(SyncAuthenticPixelCacheNexus(cache_view->image,
-    cache_view->nexus_info[id],exception));
+  nexus_info=GetCacheViewNexus(cache_view,id);
+  if (nexus_info == (NexusInfo *) NULL)
+    {
+      ThrowCacheViewNexusException(cache_view,exception);
+      return(MagickFalse);
+    }
+  return(SyncAuthenticPixelCacheNexus(cache_view->image,nexus_info,exception));
 }
