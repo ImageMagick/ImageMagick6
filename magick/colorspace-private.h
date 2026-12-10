@@ -64,6 +64,14 @@ static inline void ConvertRGBToCMYK(MagickPixelPacket *pixel)
       (fabs((double) green) < MagickEpsilon) &&
       (fabs((double) blue) < MagickEpsilon))
     {
+      /*
+        Pure black: K only.  Clear CMY and tag the pixel as CMYK so it is
+        consistent with every other pixel this method returns.
+      */
+      pixel->colorspace=CMYKColorspace;
+      pixel->red=0.0;
+      pixel->green=0.0;
+      pixel->blue=0.0;
       pixel->index=(MagickRealType) QuantumRange;
       return;
     }

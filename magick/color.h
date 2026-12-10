@@ -73,6 +73,7 @@ extern MagickExport char
   **GetColorList(const char *,size_t *,ExceptionInfo *);
 
 extern MagickExport const ColorInfo
+  *GetColorCompliance(const char *,const ComplianceType,ExceptionInfo *),
   *GetColorInfo(const char *,ExceptionInfo *),
   **GetColorInfoList(const char *,size_t *,ExceptionInfo *);
 

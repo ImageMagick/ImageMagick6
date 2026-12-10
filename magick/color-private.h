@@ -124,7 +124,7 @@ static inline MagickRealType MagickPixelLuma(const MagickPixelPacket *pixel)
 
   if (IsGrayColorspace(pixel->colorspace) != MagickFalse)
     return(pixel->red);
-  if (pixel->colorspace == sRGBColorspace)
+  if (IssRGBColorspace(pixel->colorspace) != MagickFalse)
     return(0.212656*pixel->red+0.715158*pixel->green+0.072186*pixel->blue);
   red=EncodePixelGamma(pixel->red);
   green=EncodePixelGamma(pixel->green);
@@ -142,7 +142,7 @@ static inline MagickRealType MagickPixelLuminance(
 
   if (IsGrayColorspace(pixel->colorspace) != MagickFalse)
     return(pixel->red);
-  if (pixel->colorspace != sRGBColorspace)
+  if (IssRGBColorspace(pixel->colorspace) == MagickFalse)
     return(0.212656*pixel->red+0.715158*pixel->green+0.072186*pixel->blue);
   red=DecodePixelGamma(pixel->red);
   green=DecodePixelGamma(pixel->green);

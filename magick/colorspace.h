@@ -49,7 +49,7 @@ typedef enum
   CMYColorspace,            /* negated linear RGB colorspace */
   LuvColorspace,
   HCLColorspace,
-  LCHColorspace,            /* alias for LCHuv */
+  LCHColorspace,            /* alias for LCHab (cylindrical Lab) */
   LMSColorspace,
   LCHabColorspace,          /* Cylindrical (Polar) Lab */
   LCHuvColorspace,          /* Cylindrical (Polar) Luv */

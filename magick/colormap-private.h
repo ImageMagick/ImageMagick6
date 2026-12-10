@@ -44,7 +44,10 @@ static inline MagickBooleanType IsValidColormapIndex(Image *image,
 {
   if ((index < 0) || (index >= (ssize_t) image->colors))
     {
-      if (image->exception.severity != CorruptImageError)
+      /*
+        Suppress duplicates using the exception we actually report into.
+      */
+      if (exception->severity != CorruptImageError)
         (void) ThrowMagickException(exception,GetMagickModule(),
           CorruptImageError,"InvalidColormapIndex","`%s'",image->filename);
       *target=(IndexPacket) 0;

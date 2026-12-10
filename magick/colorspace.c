@@ -82,6 +82,25 @@ typedef struct _TransformPacket
     y,
     z;
 } TransformPacket;
+
+/*
+  Helper methods.
+*/
+static inline double SanitizeLogParameter(const double value,
+  const double fallback,const double minimum,const double maximum)
+{
+  /*
+    Log colorspace parameters come from image properties (user or file
+    supplied); reject NaN and keep them inside the range the logmap supports.
+  */
+  if (IsNaN(value) != 0)
+    return(fallback);
+  if (value < minimum)
+    return(minimum);
+  if (value > maximum)
+    return(maximum);
+  return(value);
+}
 
 /*
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
@@ -746,14 +765,16 @@ MagickExport MagickBooleanType RGBTransformImage(Image *image,
       value=GetImageProperty(image,"reference-black");
       if (value != (const char *) NULL)
         reference_black=StringToDouble(value,(char **) NULL);
-      if (reference_black > MaximumLogarithmicColorspace)
-        reference_black=MaximumLogarithmicColorspace;
       reference_white=ReferenceWhite;
       value=GetImageProperty(image,"reference-white");
       if (value != (const char *) NULL)
         reference_white=StringToDouble(value,(char **) NULL);
-      if (reference_white > MaximumLogarithmicColorspace)
-        reference_white=MaximumLogarithmicColorspace;
+      gamma=SanitizeLogParameter(gamma,DisplayGamma,-HUGE_VAL,HUGE_VAL);
+      film_gamma=SanitizeLogParameter(film_gamma,FilmGamma,-HUGE_VAL,HUGE_VAL);
+      reference_black=SanitizeLogParameter(reference_black,ReferenceBlack,0.0,
+        MaximumLogarithmicColorspace);
+      reference_white=SanitizeLogParameter(reference_white,ReferenceWhite,0.0,
+        MaximumLogarithmicColorspace);
       if (reference_black > reference_white)
         reference_black=reference_white;
       logmap=(Quantum *) AcquireQuantumMemory((size_t) MaxMap+1UL,
@@ -1389,27 +1410,43 @@ MagickExport MagickBooleanType SetImageGray(Image *image,
     const PixelPacket
       *p;
 
+    ImageType
+      row_type;
+
     ssize_t
       x;
 
-    if (type == UndefinedType)
-      continue;
+    /*
+      Classify each row privately, then merge under a critical section so a
+      thread can never overwrite another thread's UndefinedType verdict.
+    */
+    row_type=BilevelType;
     p=GetCacheViewVirtualPixels(image_view,0,y,image->columns,1,exception);
     if (p == (const PixelPacket *) NULL)
+      row_type=UndefinedType;
+    else
+      for (x=0; x < (ssize_t) image->columns; x++)
       {
-        type=UndefinedType;
-        continue;
+        if (IsGrayPixel(p) == MagickFalse)
+          {
+            row_type=UndefinedType;
+            break;
+          }
+        if ((row_type == BilevelType) && (IsMonochromePixel(p) == MagickFalse))
+          row_type=GrayscaleType;
+        p++;
       }
-    for (x=0; x < (ssize_t) image->columns; x++)
+    if (row_type == BilevelType)
+      continue;
+#if defined(MAGICKCORE_OPENMP_SUPPORT)
+    #pragma omp critical (MagickCore_SetImageGray)
+#endif
     {
-      if (IsGrayPixel(p) == MagickFalse)
-        {
-          type=UndefinedType;
-          break;
-        }
-      if ((type == BilevelType) && (IsMonochromePixel(p) == MagickFalse))
-        type=GrayscaleType;
-      p++;
+      if (row_type == UndefinedType)
+        type=UndefinedType;
+      else
+        if (type == BilevelType)
+          type=GrayscaleType;
     }
   }
   image_view=DestroyCacheView(image_view);
@@ -1488,26 +1525,32 @@ MagickExport MagickBooleanType SetImageMonochrome(Image *image,
     const PixelPacket
       *p;
 
+    MagickBooleanType
+      row_monochrome;
+
     ssize_t
       x;
 
-    if (type == UndefinedType)
-      continue;
+    row_monochrome=MagickTrue;
     p=GetCacheViewVirtualPixels(image_view,0,y,image->columns,1,exception);
     if (p == (const PixelPacket *) NULL)
+      row_monochrome=MagickFalse;
+    else
+      for (x=0; x < (ssize_t) image->columns; x++)
       {
-        type=UndefinedType;
-        continue;
+        if (IsMonochromePixel(p) == MagickFalse)
+          {
+            row_monochrome=MagickFalse;
+            break;
+          }
+        p++;
       }
-    for (x=0; x < (ssize_t) image->columns; x++)
-    {
-      if (IsMonochromePixel(p) == MagickFalse)
-        {
-          type=UndefinedType;
-          break;
-        }
-      p++;
-    }
+    if (row_monochrome != MagickFalse)
+      continue;
+#if defined(MAGICKCORE_OPENMP_SUPPORT)
+    #pragma omp critical (MagickCore_SetImageMonochrome)
+#endif
+    type=UndefinedType;
   }
   image_view=DestroyCacheView(image_view);
   if (type == UndefinedType)
@@ -2429,6 +2472,18 @@ MagickExport MagickBooleanType TransformRGBImage(Image *image,
       value=GetImageProperty(image,"reference-white");
       if (value != (const char *) NULL)
         reference_white=StringToDouble(value,(char **) NULL);
+      /*
+        Clamp the references to [0..MaximumLogarithmicColorspace] so the
+        logmap fill loops below can never index past MaxMap.
+      */
+      gamma=SanitizeLogParameter(gamma,DisplayGamma,-HUGE_VAL,HUGE_VAL);
+      film_gamma=SanitizeLogParameter(film_gamma,FilmGamma,-HUGE_VAL,HUGE_VAL);
+      reference_black=SanitizeLogParameter(reference_black,ReferenceBlack,0.0,
+        MaximumLogarithmicColorspace);
+      reference_white=SanitizeLogParameter(reference_white,ReferenceWhite,0.0,
+        MaximumLogarithmicColorspace);
+      if (reference_black > reference_white)
+        reference_black=reference_white;
       logmap=(Quantum *) AcquireQuantumMemory((size_t) MaxMap+1UL,
         sizeof(*logmap));
       if (logmap == (Quantum *) NULL)
@@ -2439,7 +2494,8 @@ MagickExport MagickBooleanType TransformRGBImage(Image *image,
       for (i=0; i <= (ssize_t) (reference_black*MaxMap/MaximumLogarithmicColorspace); i++)
         logmap[i]=(Quantum) 0;
       for ( ; i < (ssize_t) (reference_white*MaxMap/MaximumLogarithmicColorspace); i++)
-        logmap[i]=ClampToQuantum((MagickRealType) QuantumRange/(1.0-black)*
+        logmap[i]=ClampToQuantum((MagickRealType) QuantumRange*
+          MagickSafeReciprocal(1.0-black)*
           (pow(10.0,(MaximumLogarithmicColorspace*i/MaxMap-reference_white)*
           (gamma/density)*0.002*MagickSafeReciprocal(film_gamma))-black));
       for ( ; i <= (ssize_t) MaxMap; i++)

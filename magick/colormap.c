@@ -136,13 +136,18 @@ MagickExport MagickBooleanType AcquireImageColormap(Image *image,
     }
   for (i=0; i < (ssize_t) image->colors; i++)
   {
-    size_t
+    Quantum
       pixel;
 
-    pixel=(size_t) (i*(QuantumRange/MagickMax(colors-1,1)));
-    image->colormap[i].red=(Quantum) pixel;
-    image->colormap[i].green=(Quantum) pixel;
-    image->colormap[i].blue=(Quantum) pixel;
+    /*
+      Floating-point ramp: integer division truncated the step so the last
+      entry fell short of white for most colormap sizes.
+    */
+    pixel=ClampToQuantum((MagickRealType) QuantumRange*(MagickRealType) i/
+      (MagickRealType) MagickMax(image->colors-1,1));
+    image->colormap[i].red=pixel;
+    image->colormap[i].green=pixel;
+    image->colormap[i].blue=pixel;
     image->colormap[i].opacity=OpaqueOpacity;
   }
   image->storage_class=PseudoClass;
@@ -196,6 +201,10 @@ MagickExport MagickBooleanType CycleColormapImage(Image *image,
     (void) LogMagickEvent(TraceEvent,GetMagickModule(),"%s",image->filename);
   if (image->storage_class == DirectClass)
     (void) SetImageType(image,PaletteType);
+  if ((image->storage_class != PseudoClass) || (image->colors == 0) ||
+      (image->colormap == (PixelPacket *) NULL))
+    ThrowBinaryImageException(ImageError,"ColormappedImageRequired",
+      image->filename);
   status=MagickTrue;
   exception=(&image->exception);
   image_view=AcquireAuthenticCacheView(image,exception);
@@ -228,8 +237,12 @@ MagickExport MagickBooleanType CycleColormapImage(Image *image,
     indexes=GetCacheViewAuthenticIndexQueue(image_view);
     for (x=0; x < (ssize_t) image->columns; x++)
     {
-      index=(ssize_t) (GetPixelIndex(indexes+x)+displace) %
-        image->colors;
+      /*
+        Keep the modulo signed: mixing ssize_t with size_t promoted negative
+        offsets to huge unsigned values and picked the wrong entry.
+      */
+      index=((ssize_t) GetPixelIndex(indexes+x)+displace) %
+        (ssize_t) image->colors;
       if (index < 0)
         index+=(ssize_t) image->colors;
       SetPixelIndex(indexes+x,index);
@@ -267,23 +280,46 @@ MagickExport MagickBooleanType CycleColormapImage(Image *image,
 %
 */
 
+typedef struct _ColormapSortInfo
+{
+  PixelPacket
+    color;
+
+  size_t
+    index;
+} ColormapSortInfo;
+
 #if defined(__cplusplus) || defined(c_plusplus)
 extern "C" {
 #endif
 
 static int IntensityCompare(const void *x,const void *y)
 {
-  const PixelPacket
+  const ColormapSortInfo
     *color_1,
     *color_2;
 
-  int
-    intensity;
+  MagickRealType
+    intensity_1,
+    intensity_2;
 
-  color_1=(const PixelPacket *) x;
-  color_2=(const PixelPacket *) y;
-  intensity=PixelPacketIntensity(color_2)-(int) PixelPacketIntensity(color_1);
-  return(intensity);
+  color_1=(const ColormapSortInfo *) x;
+  color_2=(const ColormapSortInfo *) y;
+  intensity_1=(MagickRealType) PixelPacketIntensity(&color_1->color);
+  intensity_2=(MagickRealType) PixelPacketIntensity(&color_2->color);
+  /*
+    Explicit comparisons (no truncating subtraction), and ties broken by the
+    original index so the order is identical with every C library's qsort().
+  */
+  if (intensity_1 < intensity_2)
+    return(1);
+  if (intensity_1 > intensity_2)
+    return(-1);
+  if (color_1->index < color_2->index)
+    return(-1);
+  if (color_1->index > color_2->index)
+    return(1);
+  return(0);
 }
 
 #if defined(__cplusplus) || defined(c_plusplus)
@@ -295,6 +331,9 @@ MagickExport MagickBooleanType SortColormapByIntensity(Image *image)
   CacheView
     *image_view;
 
+  ColormapSortInfo
+    *colormap;
+
   ExceptionInfo
     *exception;
 
@@ -305,7 +344,7 @@ MagickExport MagickBooleanType SortColormapByIntensity(Image *image)
     i,
     y;
 
-  unsigned short
+  size_t
     *pixels;
 
   assert(image != (Image *) NULL);
@@ -314,30 +353,45 @@ MagickExport MagickBooleanType SortColormapByIntensity(Image *image)
     (void) LogMagickEvent(TraceEvent,GetMagickModule(),"...");
   if (image->storage_class != PseudoClass)
     return(MagickTrue);
+  if ((image->colors == 0) || (image->colormap == (PixelPacket *) NULL))
+    return(MagickTrue);
   exception=(&image->exception);
   /*
-    Allocate memory for pixel indexes.
+    Allocate memory for pixel indexes.  The original index travels with each
+    entry, so the colormap's opacity values are no longer overwritten.
   */
-  pixels=(unsigned short *) AcquireQuantumMemory((size_t) image->colors,
+  pixels=(size_t *) AcquireQuantumMemory((size_t) image->colors,
     sizeof(*pixels));
-  if (pixels == (unsigned short *) NULL)
-    ThrowBinaryException(ResourceLimitError,"MemoryAllocationFailed",
-      image->filename);
-  /*
-    Assign index values to colormap entries.
-  */
+  colormap=(ColormapSortInfo *) AcquireQuantumMemory((size_t) image->colors,
+    sizeof(*colormap));
+  if ((pixels == (size_t *) NULL) || (colormap == (ColormapSortInfo *) NULL))
+    {
+      if (pixels != (size_t *) NULL)
+        pixels=(size_t *) RelinquishMagickMemory(pixels);
+      if (colormap != (ColormapSortInfo *) NULL)
+        colormap=(ColormapSortInfo *) RelinquishMagickMemory(colormap);
+      ThrowBinaryException(ResourceLimitError,"MemoryAllocationFailed",
+        image->filename);
+    }
   for (i=0; i < (ssize_t) image->colors; i++)
-    image->colormap[i].opacity=(IndexPacket) i;
+  {
+    colormap[i].color=image->colormap[i];
+    colormap[i].index=(size_t) i;
+  }
   /*
-    Sort image colormap by decreasing color popularity.
+    Sort image colormap by decreasing color intensity.
   */
-  qsort((void *) image->colormap,(size_t) image->colors,
-    sizeof(*image->colormap),IntensityCompare);
+  qsort((void *) colormap,(size_t) image->colors,sizeof(*colormap),
+    IntensityCompare);
   /*
     Update image colormap indexes to sorted colormap order.
   */
   for (i=0; i < (ssize_t) image->colors; i++)
-    pixels[(ssize_t) image->colormap[i].opacity]=(unsigned short) i;
+  {
+    image->colormap[i]=colormap[i].color;
+    pixels[colormap[i].index]=(size_t) i;
+  }
+  colormap=(ColormapSortInfo *) RelinquishMagickMemory(colormap);
   status=MagickTrue;
   image_view=AcquireAuthenticCacheView(image,exception);
 #if defined(MAGICKCORE_OPENMP_SUPPORT)
@@ -382,6 +436,6 @@ MagickExport MagickBooleanType SortColormapByIntensity(Image *image)
       status=MagickFalse;
   }
   image_view=DestroyCacheView(image_view);
-  pixels=(unsigned short *) RelinquishMagickMemory(pixels);
+  pixels=(size_t *) RelinquishMagickMemory(pixels);
   return(status);
 }

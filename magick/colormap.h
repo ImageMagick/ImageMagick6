@@ -18,6 +18,8 @@
 #ifndef MAGICKCORE_COLORMAP_H
 #define MAGICKCORE_COLORMAP_H
 
+#include "magick/image.h"
+
 #if defined(__cplusplus) || defined(c_plusplus)
 extern "C" {
 #endif
