@@ -27,9 +27,17 @@ extern "C" {
 #endif
 
 #define MagickMinBlobExtent  32767L
+/*
+  Use 64-bit file offsets where available.  Do not clobber a mapping that a
+  platform header (e.g. nt-base-private.h: _fseeki64/_ftelli64) already set.
+*/
 #if defined(MAGICKCORE_HAVE_FSEEKO)
-# define fseek  fseeko
-# define ftell  ftello
+# if !defined(fseek)
+#  define fseek  fseeko
+# endif
+# if !defined(ftell)
+#  define ftell  ftello
+# endif
 #endif
 
 typedef enum

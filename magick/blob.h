@@ -46,12 +46,16 @@ extern MagickExport Image
 extern MagickExport MagickBooleanType
   BlobToFile(char *,const void *,const size_t,ExceptionInfo *),
   FileToImage(Image *,const char *),
-  GetBlobError(const Image *) magick_attribute((__pure__)),
+  /*
+    GetBlobError() restores errno and IsBlobSeekable() calls fseek(), so
+    neither may be declared pure: the compiler could elide or merge calls.
+  */
+  GetBlobError(const Image *),
   ImageToFile(Image *,char *,ExceptionInfo *),
   InjectImageBlob(const ImageInfo *,Image *,Image *,const char *,
     ExceptionInfo *),
   IsBlobExempt(const Image *) magick_attribute((__pure__)),
-  IsBlobSeekable(const Image *) magick_attribute((__pure__)),
+  IsBlobSeekable(const Image *),
   IsBlobTemporary(const Image *) magick_attribute((__pure__));
 
 extern MagickExport MagickSizeType
