@@ -53,7 +53,6 @@ extern MagickExport XMLTreeInfo
   *InsertTagIntoXMLTree(XMLTreeInfo *,XMLTreeInfo *,const size_t),
   *NewXMLTree(const char *,ExceptionInfo *),
   *NewXMLTreeTag(const char *),
-  *ParseTagFromXMLTree(XMLTreeInfo *),
   *PruneTagFromXMLTree(XMLTreeInfo *),
   *SetXMLTreeAttribute(XMLTreeInfo *,const char *,const char *),
   *SetXMLTreeContent(XMLTreeInfo *,const char *);

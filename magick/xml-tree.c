@@ -349,28 +349,31 @@ MagickExport char *CanonicalXMLContent(const char *content,
         canonical_content=(char *) ResizeQuantumMemory(canonical_content,extent,
           sizeof(*canonical_content));
         if (canonical_content == (char *) NULL)
-          return(canonical_content);
+          {
+            utf8=(unsigned char *) RelinquishMagickMemory(utf8);
+            return(canonical_content);
+          }
       }
     switch (*p)
     {
       case '&':
       {
-        i+=FormatLocaleString(canonical_content+i,extent,"&amp;");
+        i+=FormatLocaleString(canonical_content+i,extent-(size_t) i,"&amp;");
         break;
       }
       case '<':
       {
-        i+=FormatLocaleString(canonical_content+i,extent,"&lt;");
+        i+=FormatLocaleString(canonical_content+i,extent-(size_t) i,"&lt;");
         break;
       }
       case '>':
       {
-        i+=FormatLocaleString(canonical_content+i,extent,"&gt;");
+        i+=FormatLocaleString(canonical_content+i,extent-(size_t) i,"&gt;");
         break;
       }
       case '"':
       {
-        i+=FormatLocaleString(canonical_content+i,extent,"&quot;");
+        i+=FormatLocaleString(canonical_content+i,extent-(size_t) i,"&quot;");
         break;
       }
       case '\n':
@@ -380,7 +383,7 @@ MagickExport char *CanonicalXMLContent(const char *content,
             canonical_content[i++]=(char) (*p);
             break;
           }
-        i+=FormatLocaleString(canonical_content+i,extent,"&#xA;");
+        i+=FormatLocaleString(canonical_content+i,extent-(size_t) i,"&#xA;");
         break;
       }
       case '\t':
@@ -390,12 +393,12 @@ MagickExport char *CanonicalXMLContent(const char *content,
             canonical_content[i++]=(char) (*p);
             break;
           }
-        i+=FormatLocaleString(canonical_content+i,extent,"&#x9;");
+        i+=FormatLocaleString(canonical_content+i,extent-(size_t) i,"&#x9;");
         break;
       }
       case '\r':
       {
-        i+=FormatLocaleString(canonical_content+i,extent,"&#xD;");
+        i+=FormatLocaleString(canonical_content+i,extent-(size_t) i,"&#xD;");
         break;
       }
       default:
@@ -561,8 +564,13 @@ MagickExport XMLTreeInfo *DestroyXMLTree(XMLTreeInfo *xml_info)
   DestroyXMLTreeOrdered(xml_info);
   DestroyXMLTreeRoot(xml_info);
   xml_info->attributes=DestroyXMLTreeAttributes(xml_info->attributes);
-  xml_info->content=DestroyString(xml_info->content);
-  xml_info->tag=DestroyString(xml_info->tag);
+  /*
+    A tree returned after an early parse error has no root tag yet.
+  */
+  if (xml_info->content != (char *) NULL)
+    xml_info->content=DestroyString(xml_info->content);
+  if (xml_info->tag != (char *) NULL)
+    xml_info->tag=DestroyString(xml_info->tag);
   xml_info=(XMLTreeInfo *) RelinquishMagickMemory(xml_info);
   return((XMLTreeInfo *) NULL);
 }
@@ -637,20 +645,26 @@ MagickPrivate char *FileToXML(const char *filename,const size_t extent)
       quantum=(size_t) MagickMaxBufferExtent;
       if ((fstat(file,&file_stats) == 0) && (file_stats.st_size > 0))
         quantum=(size_t) MagickMin(file_stats.st_size,MagickMaxBufferExtent);
-      xml=(char *) AcquireQuantumMemory(quantum,sizeof(*xml));
-      for (i=0; xml != (char *) NULL; i+=count)
+      /*
+        Invariant: the buffer always holds at least i+quantum+1 bytes before
+        each read, so a full read plus the terminating NUL always fits.
+      */
+      i=0;
+      xml=(char *) AcquireQuantumMemory(quantum+1,sizeof(*xml));
+      while (xml != (char *) NULL)
       {
         count=MagickRead(file,xml+i,quantum);
         if (count <= 0)
           break;
-        if (~((size_t) i) < (quantum+1))
+        i+=(size_t) count;
+        if (i >= extent)
+          break;
+        if (~i < (quantum+1))
           {
             xml=(char *) RelinquishMagickMemory(xml);
             break;
           }
         xml=(char *) ResizeQuantumMemory(xml,i+quantum+1,sizeof(*xml));
-        if ((size_t) (i+count) >= extent)
-          break;
       }
       if (LocaleCompare(filename,"-") != 0)
         file=close_utf8(file);
@@ -661,7 +675,7 @@ MagickPrivate char *FileToXML(const char *filename,const size_t extent)
           xml=(char *) RelinquishMagickMemory(xml);
           return((char *) NULL);
         }
-      length=(size_t) MagickMin(i+count,extent);
+      length=(size_t) MagickMin(i,extent);
       xml[length]='\0';
       return(xml);
     }
@@ -1183,6 +1197,8 @@ MagickExport XMLTreeInfo *InsertTagIntoXMLTree(XMLTreeInfo *xml_info,
     *node,
     *previous;
 
+  assert(xml_info != (XMLTreeInfo *) NULL);
+  assert(child != (XMLTreeInfo *) NULL);
   child->ordered=(XMLTreeInfo *) NULL;
   child->sibling=(XMLTreeInfo *) NULL;
   child->next=(XMLTreeInfo *) NULL;
@@ -1235,6 +1251,8 @@ MagickExport XMLTreeInfo *InsertTagIntoXMLTree(XMLTreeInfo *xml_info,
         previous=node;
         node=node->sibling;
       }
+      if ((node != (XMLTreeInfo *) NULL) && (node == child->next))
+        node=node->sibling;  /* old first-of-tag is now on the next list */
       child->sibling=node;
       if (previous != (XMLTreeInfo *) NULL)
         previous->sibling=child;
@@ -1373,12 +1391,15 @@ static char *ParseEntities(char *xml,char **entities,int state,
   p=xml;
   q=xml;
   for ( ; *xml != '\0'; xml++)
-    while (*xml == '\r')
-    {
-      *(xml++)='\n';
-      if (*xml == '\n')
-        (void) memmove(xml,xml+1,strlen(xml));
-    }
+    if (*xml == '\r')
+      {
+        /*
+          CR LF and lone CR become LF; never step past the terminator.
+        */
+        *xml='\n';
+        if (*(xml+1) == '\n')
+          (void) memmove(xml+1,xml+2,strlen(xml+2)+1);
+      }
   for (xml=p; ; )
   {
     while ((*xml != '\0') && (*xml != '&') && ((*xml != '%') ||
@@ -1437,7 +1458,7 @@ static char *ParseEntities(char *xml,char **entities,int state,
               xml++;
             }
           }
-        (void) memmove(xml,strchr(xml,';')+1,strlen(strchr(xml,';')));
+        (void) memmove(xml,entity+1,strlen(entity+1)+1);
       }
     else
       if (((*xml == '&') && ((state == '&') || (state == ' ') ||
@@ -1453,15 +1474,21 @@ static char *ParseEntities(char *xml,char **entities,int state,
           if (entities[i++] == (char *) NULL)
             xml++;
           else
-            if (entities[i] != (char *) NULL)
+            if (entities[i] == (char *) NULL)
+              xml++;  /* no replacement text: skip, do not loop forever */
+            else
               {
                 /*
                   Found a match.
                 */
                 length=strlen(entities[i]);
                 entity=strchr(xml,';');
-                if ((entity != (char *) NULL) && 
-                    ((length-1L) >= (size_t) (entity-xml)))
+                /*
+                  Grow only when the replacement is longer than the reference;
+                  an empty replacement (length 0) must not wrap length-1.
+                */
+                if ((entity != (char *) NULL) &&
+                    (length > (size_t) (entity-xml)))
                   {
                     offset=(ssize_t) (xml-p);
                     extent=(size_t) (offset+length+strlen(entity));
@@ -1503,14 +1530,18 @@ static char *ParseEntities(char *xml,char **entities,int state,
                     xml=p+offset;
                     entity=strchr(xml,';');
                   }
-                if (entity != (char *) NULL)
-                  (void) memmove(xml+length,entity+1,strlen(entity));
-                (void) memcpy(xml,entities[i],length);
+                if (entity == (char *) NULL)
+                  xml++;
+                else
+                  {
+                    (void) memmove(xml+length,entity+1,strlen(entity));
+                    (void) memcpy(xml,entities[i],length);
+                  }
               }
         }
       else
         if (((state == ' ') || (state == '*')) &&
-            (isspace((int) ((unsigned char) *xml) != 0)))
+            (isspace((int) ((unsigned char) *xml)) != 0))
           *(xml++)=' ';
         else
           xml++;
@@ -1534,9 +1565,9 @@ static char *ParseEntities(char *xml,char **entities,int state,
         if (*xml == '\0')
           break;
       }
-      xml--;
-      if ((xml >= p) && (*xml == ' '))
-        *xml='\0';
+      length=strlen(p);
+      if ((length != 0) && (p[length-1] == ' '))
+        p[length-1]='\0';
     }
   return(p == q ? ConstantString(p) : p);
 }
@@ -1553,6 +1584,8 @@ static void ParseCharacterContent(XMLTreeRoot *root,char *xml,
     return;
   xml[length]='\0';
   xml=ParseEntities(xml,root->entities,state,exception);
+  if (xml == (char *) NULL)
+    return;
   if ((xml_info->content != (char *) NULL) && (*xml_info->content != '\0'))
     {
       (void) ConcatenateString(&xml_info->content,xml);
@@ -1602,7 +1635,7 @@ static MagickBooleanType ValidateEntities(char *tag,char *xml,
       return(MagickFalse);
     i=0;
     while ((entities[i] != (char *) NULL) &&
-           (strncmp(entities[i],xml+1,strlen(entities[i])) == 0))
+           (strncmp(entities[i],xml+1,strlen(entities[i])) != 0))
       i+=2;
     if ((entities[i] != (char *) NULL) &&
         (ValidateEntities(tag,entities[i+1],delimiter,depth+1,entities) == 0))
@@ -1713,7 +1746,7 @@ static MagickBooleanType ParseInternalDoctype(XMLTreeRoot *root,char *xml,
   n=(char *) NULL;
   predefined_entities=(char **) AcquireMagickMemory(sizeof(sentinel));
   if (predefined_entities == (char **) NULL)
-    ThrowFatalException(ResourceLimitError,"MemoryAllocationFailed");
+    ThrowFatalException(ResourceLimitFatalError,"MemoryAllocationFailed");
   (void) memcpy(predefined_entities,sentinel,sizeof(sentinel));
   for (xml[length]='\0'; xml != (char *) NULL; )
   {
@@ -1768,6 +1801,11 @@ static MagickBooleanType ParseInternalDoctype(XMLTreeRoot *root,char *xml,
           }
         entities[i+1]=ParseEntities(v,predefined_entities,'%',exception);
         entities[i+2]=(char *) NULL;
+        if (entities[i+1] == (char *) NULL)
+          {
+            DestroyXMLEntities(predefined_entities);
+            return(MagickFalse);
+          }
         if ((ValidateEntities(n,entities[i+1],'%',0,entities) != MagickFalse) &&
             (ValidateEntities(n,entities[i+1],'&',0,entities) != MagickFalse))
           entities[i]=n;
@@ -1775,6 +1813,7 @@ static MagickBooleanType ParseInternalDoctype(XMLTreeRoot *root,char *xml,
           {
             if (entities[i+1] != v)
               entities[i+1]=DestroyString(entities[i+1]);
+            entities[i+1]=(char *) NULL;
             (void) ThrowMagickException(exception,GetMagickModule(),
               OptionWarning,"ParseError","circular entity declaration %s",n);
             DestroyXMLEntities(predefined_entities);
@@ -1801,9 +1840,8 @@ static MagickBooleanType ParseInternalDoctype(XMLTreeRoot *root,char *xml,
             *xml='\0';
             i=0;
             while ((root->attributes[i] != (char **) NULL) &&
-                   (n != (char *) NULL) &&
-                   (strcmp(n,root->attributes[i][0]) != 0))
-              i++;
+                   (strcmp(t,root->attributes[i][0]) != 0))
+              i++;  /* match the element name, not a stale entity name */
             while ((*(n=xml+strspn(xml+1,XMLWhitespace)+1) != '\0') &&
                    (*n != '>'))
             {
@@ -1888,6 +1926,7 @@ static MagickBooleanType ParseInternalDoctype(XMLTreeRoot *root,char *xml,
                 root->attributes[i][j+1]=ParseEntities(v,root->entities,*c,exception);
               root->attributes[i][j]=ConstantString(n);
             }
+            xml=n;  /* resume after this ATTLIST, not at a NUL we wrote */
         }
       else
         if (strncmp(xml, "<!--", 4) == 0)
@@ -1923,16 +1962,23 @@ static MagickBooleanType ParseOpenTag(XMLTreeRoot *root,char *tag,
   if (root->depth >= MagickMaxRecursionDepth)
     {
       (void) ThrowMagickException(exception,GetMagickModule(),OptionWarning,
-        "ParseError","unexpected closing tag </%s>",tag);
+        "ParseError","maximum nesting depth exceeded at <%s>",tag);
       return(MagickFalse);
     }
   xml_info=root->node;
+  if (xml_info == (XMLTreeInfo *) NULL)
+    return(MagickFalse);
   if (xml_info->tag == (char *) NULL)
     xml_info->tag=ConstantString(tag);
   else
     xml_info=AddChildToXMLTree(xml_info,tag,strlen(xml_info->content));
-  if (xml_info != (XMLTreeInfo *) NULL)
-    xml_info->attributes=attributes;
+  if (xml_info == (XMLTreeInfo *) NULL)
+    {
+      (void) ThrowMagickException(exception,GetMagickModule(),
+        ResourceLimitError,"MemoryAllocationFailed","`%s'",tag);
+      return(MagickFalse);
+    }
+  xml_info->attributes=attributes;
   root->node=xml_info;
   root->depth++;
   return(MagickTrue);
@@ -2076,6 +2122,7 @@ MagickExport XMLTreeInfo *NewXMLTree(const char *xml,ExceptionInfo *exception)
     {
       (void) ThrowMagickException(exception,GetMagickModule(),OptionWarning,
         "ParseError","UTF16 to UTF8 failed");
+      (void) DestroyXMLTree(&root->root);
       return((XMLTreeInfo *) NULL);
     }
   if (length == 0)
@@ -2083,6 +2130,7 @@ MagickExport XMLTreeInfo *NewXMLTree(const char *xml,ExceptionInfo *exception)
       utf8=DestroyString(utf8);
       (void) ThrowMagickException(exception,GetMagickModule(),OptionWarning,
         "ParseError","root tag missing");
+      (void) DestroyXMLTree(&root->root);
       return((XMLTreeInfo *) NULL);
     }
   terminal=utf8[length-1];
@@ -2095,6 +2143,7 @@ MagickExport XMLTreeInfo *NewXMLTree(const char *xml,ExceptionInfo *exception)
       (void) ThrowMagickException(exception,GetMagickModule(),OptionWarning,
         "ParseError","root tag missing");
       utf8=DestroyString(utf8);
+      (void) DestroyXMLTree(&root->root);
       return((XMLTreeInfo *) NULL);
     }
   attribute=(char **) NULL;
@@ -2105,8 +2154,8 @@ MagickExport XMLTreeInfo *NewXMLTree(const char *xml,ExceptionInfo *exception)
     attributes=(char **) sentinel;
     tag=p;
     c=(*p);
-    if ((isalpha((int) ((unsigned char) *p)) !=0) || (*p == '_') ||
-        (*p == ':') || (c < '\0'))
+    if ((isalpha((int) ((unsigned char) *p)) != 0) || (*p == '_') ||
+        (*p == ':') || (((unsigned char) *p) >= 0x80))
       {
         /*
           Tag.
@@ -2196,6 +2245,8 @@ MagickExport XMLTreeInfo *NewXMLTree(const char *xml,ExceptionInfo *exception)
                     }
                   attributes[l]=ConstantString(attributes[l]);
                 }
+              if (attributes[l+1] == (char *) NULL)
+                attributes[l+1]=ConstantString("");  /* valueless attribute */
               while (isspace((int) ((unsigned char) *p)) != 0)
                 p++;
             }
@@ -2599,6 +2650,8 @@ MagickExport XMLTreeInfo *SetXMLTreeAttribute(XMLTreeInfo *xml_info,
          (((XMLTreeRoot *) xml_info)->signature == MagickCoreSignature));
   if (IsEventLogging() != MagickFalse)
     (void) LogMagickEvent(TraceEvent,GetMagickModule(),"...");
+  if (xml_info->attributes == (char **) NULL)
+    xml_info->attributes=sentinel;
   i=0;
   while ((xml_info->attributes[i] != (char *) NULL) &&
          (strcmp(xml_info->attributes[i],tag) != 0))
@@ -2617,14 +2670,13 @@ MagickExport XMLTreeInfo *SetXMLTreeAttribute(XMLTreeInfo *xml_info,
         {
           xml_info->attributes=(char **) AcquireQuantumMemory(4,
             sizeof(*xml_info->attributes));
-          if (xml_info->attributes != (char **) NULL)
-            xml_info->attributes[1]=ConstantString("");
         }
       if (xml_info->attributes == (char **) NULL)
         ThrowFatalException(ResourceLimitFatalError,"UnableToAcquireString");
       xml_info->attributes[i]=ConstantString(tag);
+      xml_info->attributes[i+1]=(char *) NULL;
       xml_info->attributes[i+2]=(char *) NULL;
-      (void) strlen(xml_info->attributes[i+1]);
+      xml_info->attributes[i+3]=(char *) NULL;
     }
   /*
     Add new value to an existing attribute.
@@ -2645,9 +2697,6 @@ MagickExport XMLTreeInfo *SetXMLTreeAttribute(XMLTreeInfo *xml_info,
     (size_t) (j+2),sizeof(*xml_info->attributes));
   if (xml_info->attributes == (char **) NULL)
     ThrowFatalException(ResourceLimitFatalError,"UnableToAcquireString");
-  j-=2;
-  (void) memmove(xml_info->attributes[j+1]+(i/2),xml_info->attributes[j+1]+
-    (i/2)+1,(size_t) (((j+2)/2)-(i/2))*sizeof(**xml_info->attributes));
   return(xml_info);
 }
 
@@ -2728,7 +2777,8 @@ static char *EncodePredefinedEntities(const char *source,ssize_t offset,
         *content;
 
       content=AcquireString(source);
-      content[offset]='\0';
+      if ((size_t) offset < strlen(content))
+        content[offset]='\0';
       canonical_content=CanonicalXMLContent(content,pedantic);
       content=DestroyString(content);
     }
@@ -2740,12 +2790,25 @@ static char *EncodePredefinedEntities(const char *source,ssize_t offset,
       *destination=(char *) ResizeQuantumMemory(*destination,*extent,
         sizeof(**destination));
       if (*destination == (char *) NULL)
-        return(*destination);
+        {
+          canonical_content=DestroyString(canonical_content);
+          return(*destination);
+        }
     }
-  *length+=FormatLocaleString(*destination+(*length),*extent,"%s",
+  *length+=FormatLocaleString(*destination+(*length),*extent-(*length),"%s",
     canonical_content);
   canonical_content=DestroyString(canonical_content);
   return(*destination);
+}
+
+static MagickBooleanType ReserveXMLExtent(char **source,const size_t length,
+  size_t *extent,const size_t needed)
+{
+  if ((length+needed+MaxTextExtent) <= *extent)
+    return(MagickTrue);
+  *extent=length+needed+MaxTextExtent;
+  *source=(char *) ResizeQuantumMemory(*source,*extent,sizeof(**source));
+  return(*source != (char *) NULL ? MagickTrue : MagickFalse);
 }
 
 static char *XMLTreeTagToXML(XMLTreeInfo *xml_info,char **source,size_t *length,
@@ -2764,94 +2827,95 @@ static char *XMLTreeTagToXML(XMLTreeInfo *xml_info,char **source,size_t *length,
     i,
     j;
 
+  /*
+    Siblings are emitted iteratively (they share the parent's content), so
+    a wide document cannot exhaust the stack; only nesting recurses.
+  */
   content=(char *) "";
   if (xml_info->parent != (XMLTreeInfo *) NULL)
     content=xml_info->parent->content;
-  offset=0;
-  *source=EncodePredefinedEntities(content+start,(ssize_t) (xml_info->offset-
-    start),source,length,extent,MagickFalse);
-  if ((*length+strlen(xml_info->tag)+MaxTextExtent) > *extent)
+  for ( ; ; )
+  {
+    offset=0;
+    *source=EncodePredefinedEntities(content+start,(ssize_t) (xml_info->offset-
+      start),source,length,extent,MagickFalse);
+    if (*source == (char *) NULL)
+      return((char *) NULL);
+    if (ReserveXMLExtent(source,*length,extent,strlen(xml_info->tag)) ==
+        MagickFalse)
+      return((char *) NULL);
+    *length+=FormatLocaleString(*source+(*length),*extent-(*length),"<%s",
+      xml_info->tag);
+    for (i=0; xml_info->attributes[i]; i+=2)
     {
-      *extent=(*length)+strlen(xml_info->tag)+MaxTextExtent;
-      *source=(char *) ResizeQuantumMemory(*source,*extent,sizeof(**source));
-      if (*source == (char *) NULL)
-        return(*source);
-    }
-  *length+=FormatLocaleString(*source+(*length),*extent,"<%s",xml_info->tag);
-  for (i=0; xml_info->attributes[i]; i+=2)
-  {
-    attribute=GetXMLTreeAttribute(xml_info,xml_info->attributes[i]);
-    if (attribute != xml_info->attributes[i+1])
-      continue;
-    if ((*length+strlen(xml_info->attributes[i])+MaxTextExtent) > *extent)
-      {
-        *extent=(*length)+strlen(xml_info->attributes[i])+MaxTextExtent;
-        *source=(char *) ResizeQuantumMemory(*source,*extent,sizeof(**source));
-        if (*source == (char *) NULL)
-          return((char *) NULL);
-      }
-    *length+=FormatLocaleString(*source+(*length),*extent," %s=\"",
-      xml_info->attributes[i]);
-    (void) EncodePredefinedEntities(xml_info->attributes[i+1],-1,source,length,
-      extent,MagickTrue);
-    *length+=FormatLocaleString(*source+(*length),*extent,"\"");
-  }
-  i=0;
-  while ((attributes[i] != (char **) NULL) &&
-         (strcmp(attributes[i][0],xml_info->tag) != 0))
-    i++;
-  j=1;
-  while ((attributes[i] != (char **) NULL) &&
-         (attributes[i][j] != (char *) NULL))
-  {
-    if ((attributes[i][j+1] == (char *) NULL) ||
-        (GetXMLTreeAttribute(xml_info,attributes[i][j]) != attributes[i][j+1]))
-      {
-        j+=3;
+      attribute=GetXMLTreeAttribute(xml_info,xml_info->attributes[i]);
+      if (attribute != xml_info->attributes[i+1])
         continue;
-      }
-    if ((*length+strlen(attributes[i][j])+MaxTextExtent) > *extent)
-      {
-        *extent=(*length)+strlen(attributes[i][j])+MaxTextExtent;
-        *source=(char *) ResizeQuantumMemory(*source,*extent,sizeof(**source));
-        if (*source == (char *) NULL)
-          return((char *) NULL);
-      }
-    *length+=FormatLocaleString(*source+(*length),*extent," %s=\"",
-      attributes[i][j]);
-    (void) EncodePredefinedEntities(attributes[i][j+1],-1,source,length,extent,
-      MagickTrue);
-    *length+=FormatLocaleString(*source+(*length),*extent,"\"");
-    j+=3;
-  }
-  *length+=(size_t) FormatLocaleString(*source+(*length),*extent,
-    (*xml_info->content || (xml_info->child != (XMLTreeInfo *) NULL)) ?
-    ">" : "/>");
-  if (xml_info->child != (XMLTreeInfo *) NULL)
-    *source=XMLTreeTagToXML(xml_info->child,source,length,extent,0,attributes);
-  else
-    *source=EncodePredefinedEntities(xml_info->content,-1,source,length,extent,
-      MagickFalse);
-  if ((*length+strlen(xml_info->tag)+MaxTextExtent) > *extent)
-    {
-      *extent=(*length)+strlen(xml_info->tag)+MaxTextExtent;
-      *source=(char *) ResizeQuantumMemory(*source,*extent,sizeof(**source));
+      if (ReserveXMLExtent(source,*length,extent,
+            strlen(xml_info->attributes[i])) == MagickFalse)
+        return((char *) NULL);
+      *length+=FormatLocaleString(*source+(*length),*extent-(*length),
+        " %s=\"",xml_info->attributes[i]);
+      *source=EncodePredefinedEntities(xml_info->attributes[i+1],-1,source,
+        length,extent,MagickTrue);
       if (*source == (char *) NULL)
         return((char *) NULL);
+      *length+=FormatLocaleString(*source+(*length),*extent-(*length),"\"");
     }
-  if ((*xml_info->content != '\0') ||
-      (xml_info->child != (XMLTreeInfo *) NULL))
-    *length+=FormatLocaleString(*source+(*length),*extent,"</%s>",
-      xml_info->tag);
-  while ((offset < xml_info->offset) && (content[offset] != '\0'))
-    offset++;
-  if (xml_info->ordered != (XMLTreeInfo *) NULL)
-    content=XMLTreeTagToXML(xml_info->ordered,source,length,extent,offset,
-      attributes);
-  else
-    content=EncodePredefinedEntities(content+offset,-1,source,length,extent,
-      MagickFalse);
-  return(content);
+    i=0;
+    while ((attributes[i] != (char **) NULL) &&
+           (strcmp(attributes[i][0],xml_info->tag) != 0))
+      i++;
+    j=1;
+    while ((attributes[i] != (char **) NULL) &&
+           (attributes[i][j] != (char *) NULL))
+    {
+      if ((attributes[i][j+1] == (char *) NULL) ||
+          (GetXMLTreeAttribute(xml_info,attributes[i][j]) !=
+           attributes[i][j+1]))
+        {
+          j+=3;
+          continue;
+        }
+      if (ReserveXMLExtent(source,*length,extent,strlen(attributes[i][j])) ==
+          MagickFalse)
+        return((char *) NULL);
+      *length+=FormatLocaleString(*source+(*length),*extent-(*length),
+        " %s=\"",attributes[i][j]);
+      *source=EncodePredefinedEntities(attributes[i][j+1],-1,source,length,
+        extent,MagickTrue);
+      if (*source == (char *) NULL)
+        return((char *) NULL);
+      *length+=FormatLocaleString(*source+(*length),*extent-(*length),"\"");
+      j+=3;
+    }
+    *length+=(size_t) FormatLocaleString(*source+(*length),*extent-(*length),
+      (*xml_info->content || (xml_info->child != (XMLTreeInfo *) NULL)) ?
+      ">" : "/>");
+    if (xml_info->child != (XMLTreeInfo *) NULL)
+      *source=XMLTreeTagToXML(xml_info->child,source,length,extent,0,
+        attributes);
+    else
+      *source=EncodePredefinedEntities(xml_info->content,-1,source,length,
+        extent,MagickFalse);
+    if (*source == (char *) NULL)
+      return((char *) NULL);
+    if (ReserveXMLExtent(source,*length,extent,strlen(xml_info->tag)) ==
+        MagickFalse)
+      return((char *) NULL);
+    if ((*xml_info->content != '\0') ||
+        (xml_info->child != (XMLTreeInfo *) NULL))
+      *length+=FormatLocaleString(*source+(*length),*extent-(*length),"</%s>",
+        xml_info->tag);
+    while ((offset < xml_info->offset) && (content[offset] != '\0'))
+      offset++;
+    if (xml_info->ordered == (XMLTreeInfo *) NULL)
+      break;
+    xml_info=xml_info->ordered;
+    start=offset;
+  }
+  return(EncodePredefinedEntities(content+offset,-1,source,length,extent,
+    MagickFalse));
 }
 
 MagickExport char *XMLTreeInfoToXML(XMLTreeInfo *xml_info)
@@ -2914,7 +2978,7 @@ MagickExport char *XMLTreeInfoToXML(XMLTreeInfo *xml_info)
             if (xml == (char *) NULL)
               return(xml);
           }
-        length+=FormatLocaleString(xml+length,extent,"<?%s%s%s?>\n",q,
+        length+=FormatLocaleString(xml+length,extent-length,"<?%s%s%s?>\n",q,
           *p != '\0' ? " " : "",p);
         p=root->processing_instructions[i][j];
       }
@@ -2925,6 +2989,8 @@ MagickExport char *XMLTreeInfoToXML(XMLTreeInfo *xml_info)
   xml=XMLTreeTagToXML(xml_info,&xml,&length,&extent,0,root->attributes);
   xml_info->parent=parent;
   xml_info->ordered=ordered;
+  if (xml == (char *) NULL)
+    return((char *) NULL);
   if (parent == (XMLTreeInfo *) NULL)
     for (i=0; root->processing_instructions[i] != (char **) NULL; i++)
     {
@@ -2948,7 +3014,7 @@ MagickExport char *XMLTreeInfoToXML(XMLTreeInfo *xml_info)
             if (xml == (char *) NULL)
               return(xml);
           }
-        length+=FormatLocaleString(xml+length,extent,"\n<?%s%s%s?>",q,
+        length+=FormatLocaleString(xml+length,extent-length,"\n<?%s%s%s?>",q,
           *p != '\0' ? " " : "",p);
         p=root->processing_instructions[i][j];
       }
