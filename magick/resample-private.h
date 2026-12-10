@@ -31,9 +31,13 @@ static inline ResampleFilter **DestroyResampleFilterTLS(ResampleFilter **filter)
     i;
 
   assert(filter != (ResampleFilter **) NULL);
-  for (i=0; i < (ssize_t) GetMagickResourceLimit(ThreadResource); i++)
-    if (filter[i] != (ResampleFilter *) NULL)
-      filter[i]=DestroyResampleFilter(filter[i]);
+  /*
+    The array is NULL terminated (see AcquireResampleFilterTLS()), so the
+    thread resource limit changing between acquire and destroy can neither
+    leak filters nor read past the end of the array.
+  */
+  for (i=0; filter[i] != (ResampleFilter *) NULL; i++)
+    filter[i]=DestroyResampleFilter(filter[i]);
   filter=(ResampleFilter **) RelinquishAlignedMemory(filter);
   return(filter);
 }
@@ -52,11 +56,14 @@ static inline ResampleFilter **AcquireResampleFilterTLS(const Image *image,
     number_threads;
 
   number_threads=(size_t) GetMagickResourceLimit(ThreadResource);
-  filter=(ResampleFilter **) AcquireAlignedMemory(number_threads,
+  if (number_threads == 0)
+    number_threads=1;
+  /* one extra NULL entry terminates the array */
+  filter=(ResampleFilter **) AcquireAlignedMemory(number_threads+1,
     sizeof(*filter));
   if (filter == (ResampleFilter **) NULL)
     ThrowFatalException(ResourceLimitFatalError,"MemoryAllocationFailed");
-  (void) memset(filter,0,number_threads*sizeof(*filter));
+  (void) memset(filter,0,(number_threads+1)*sizeof(*filter));
   for (i=0; i < (ssize_t) number_threads; i++)
   {
     filter[i]=AcquireResampleFilter(image,exception);

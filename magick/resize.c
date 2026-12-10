@@ -336,8 +336,13 @@ static MagickRealType Kaiser(const MagickRealType x,
     but without it the filters has a large value at x=0 making it
     difficult to compare the function with other windowing functions.
   */
+  const double
+    xx = (double) x*x;
+
+  /* outside the window (e.g. filter:win-support < support) sqrt() of a
+     negative value would return NaN and poison every weight */
   return(resize_filter->coefficient[1]*I0(resize_filter->coefficient[0]*
-    sqrt((double) (1.0-x*x))));
+    (xx < 1.0 ? sqrt(1.0-xx) : 0.0)));
 }
 
 static MagickRealType Lagrange(const MagickRealType x,
@@ -902,8 +907,17 @@ MagickExport ResizeFilter *AcquireResizeFilter(const Image *image,
   /*
     Defaults for the requested filter.
   */
-  filter_type=mapping[filter].filter;
-  window_type=mapping[filter].window;
+  /*
+    The assert() above is compiled out in release (NDEBUG) builds, so
+    validate here too: an out-of-range value would index past the end of
+    mapping[].  Fall back to the Undefined (Box) entry of the table.
+  */
+  filter_type=filter;
+  if (((int) filter_type < (int) UndefinedFilter) ||
+      ((int) filter_type >= (int) SentinelFilter))
+    filter_type=UndefinedFilter;
+  window_type=mapping[filter_type].window;
+  filter_type=mapping[filter_type].filter;
   resize_filter->blur = blur;     /* function argument blur factor (1.0) */
   /* Promote 1D Windowed Sinc Filters to a 2D Windowed Jinc filters */
   if ((cylindrical != MagickFalse) && (filter_type == SincFastFilter) &&
@@ -918,7 +932,8 @@ MagickExport ResizeFilter *AcquireResizeFilter(const Image *image,
         option;
 
       option=ParseCommandOption(MagickFilterOptions,MagickFalse,artifact);
-      if ((UndefinedFilter < option) && (option < SentinelFilter))
+      if (((ssize_t) UndefinedFilter < option) &&
+          (option < (ssize_t) SentinelFilter))
         { /* Raw filter request - no window function. */
           filter_type=(FilterTypes) option;
           window_type=BoxFilter;
@@ -1048,10 +1063,13 @@ MagickExport ResizeFilter *AcquireResizeFilter(const Image *image,
   /* Convert a Jinc function lobes value to a real support value */
   if (resize_filter->filter == Jinc)
     {
-      if (resize_filter->support > 16)
+      /* clamp the lobe count to the table: [1,16] */
+      if (resize_filter->support >= 16.0)
         resize_filter->support=jinc_zeros[15];  /* largest entry in table */
+      else if (resize_filter->support < 1.0)
+        resize_filter->support=jinc_zeros[0];
       else
-        resize_filter->support=jinc_zeros[((long)resize_filter->support)-1];
+        resize_filter->support=jinc_zeros[((ssize_t) resize_filter->support)-1];
 
       /* blur this filter so support is a integer value (lobes dependant) */
       if (filter_type == LanczosRadiusFilter)
@@ -1889,8 +1907,14 @@ MagickExport Image *LiquidRescaleImage(const Image *image,const size_t columns,
     }
   lqr_carver_set_preserve_input_image(carver);
   lqr_status=lqr_carver_init(carver,(int) delta_x,rigidity);
-  lqr_status=lqr_carver_resize(carver,(int) columns,(int) rows);
-  (void) lqr_status;
+  if (lqr_status == LQR_OK)
+    lqr_status=lqr_carver_resize(carver,(int) columns,(int) rows);
+  if (lqr_status != LQR_OK)
+    {
+      lqr_carver_destroy(carver);
+      pixel_info=RelinquishVirtualMemory(pixel_info);
+      ThrowImageException(ResourceLimitError,"MemoryAllocationFailed");
+    }
   rescale_image=CloneImage(image,lqr_carver_get_width(carver),
     lqr_carver_get_height(carver),MagickTrue,exception);
   if (rescale_image == (Image *) NULL)
@@ -2371,10 +2395,10 @@ static ContributionInfo **DestroyContributionTLS(
     i;
 
   assert(contribution != (ContributionInfo **) NULL);
-  for (i=0; i < (ssize_t) GetMagickResourceLimit(ThreadResource); i++)
-    if (contribution[i] != (ContributionInfo *) NULL)
-      contribution[i]=(ContributionInfo *) RelinquishAlignedMemory(
-        contribution[i]);
+  /* NULL terminated, see AcquireContributionTLS() */
+  for (i=0; contribution[i] != (ContributionInfo *) NULL; i++)
+    contribution[i]=(ContributionInfo *) RelinquishAlignedMemory(
+      contribution[i]);
   contribution=(ContributionInfo **) RelinquishMagickMemory(contribution);
   return(contribution);
 }
@@ -2391,11 +2415,14 @@ static ContributionInfo **AcquireContributionTLS(const size_t count)
     number_threads;
 
   number_threads=(size_t) GetMagickResourceLimit(ThreadResource);
-  contribution=(ContributionInfo **) AcquireQuantumMemory(number_threads,
+  if (number_threads == 0)
+    number_threads=1;
+  /* one extra NULL entry terminates the array */
+  contribution=(ContributionInfo **) AcquireQuantumMemory(number_threads+1,
     sizeof(*contribution));
   if (contribution == (ContributionInfo **) NULL)
     return((ContributionInfo **) NULL);
-  (void) memset(contribution,0,number_threads*sizeof(*contribution));
+  (void) memset(contribution,0,(number_threads+1)*sizeof(*contribution));
   for (i=0; i < (ssize_t) number_threads; i++)
   {
     contribution[i]=(ContributionInfo *) MagickAssumeAligned(
@@ -3119,7 +3146,6 @@ MagickExport Image *SampleImage(const Image *image,const size_t columns,
         MagickStatusType
           flags;
 
-        (void) ParseGeometry(value,&geometry_info);
         flags=ParseGeometry(value,&geometry_info);
         sample_offset.x=sample_offset.y=geometry_info.rho/100.0-MagickEpsilon;
         if ((flags & SigmaValue) != 0)
@@ -3560,6 +3586,14 @@ MagickExport Image *ScaleImage(const Image *image,const size_t columns,
           {
             if (next_column != MagickFalse)
               {
+                /*
+                  Floating point rounding of scale.x can request one more
+                  output column than exists; stop rather than write past
+                  the end of scale_scanline.
+                */
+                if ((ssize_t) (t-scale_scanline) >=
+                    ((ssize_t) scale_image->columns-1))
+                  break;
                 pixel=zero;
                 t++;
               }
@@ -3712,15 +3746,22 @@ static void url_encode(const char *uri,char *encode_uri)
     *hex = "0123456789ABCDEF";
 
   for (p=encode_uri; *uri != '\0'; uri++)
-    if ((('a' <= *uri) && (*uri <= 'z')) || (('A' <= *uri) && (*uri <= 'Z')) ||
-        (('0' <= *uri) && (*uri <= '9')) || (strchr("/-_.~",*uri) != 0))
-      *p++=(*uri);
+  {
+    /* plain char is signed on x86 but unsigned on ARM/POWER; use an
+       unsigned value so the hex nibbles of UTF-8 bytes are portable */
+    const unsigned char
+      c = (unsigned char) *uri;
+
+    if ((('a' <= c) && (c <= 'z')) || (('A' <= c) && (c <= 'Z')) ||
+        (('0' <= c) && (c <= '9')) || (strchr("/-_.~",(int) c) != 0))
+      *p++=(char) c;
     else
       {
         *p++='%';
-        *p++=hex[(*uri >> 4) & 0xF];
-        *p++=hex[*uri & 0xF];
+        *p++=hex[(c >> 4) & 0xF];
+        *p++=hex[c & 0xF];
       }
+  }
   *p='\0';
 }
 

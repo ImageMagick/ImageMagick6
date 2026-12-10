@@ -81,7 +81,7 @@
 #define DEBUG_HIT_MISS 0      /* output hit/miss pixels (as gnuplot commands) */
 #define DEBUG_NO_PIXEL_HIT 0  /* Make pixels that fail to hit anything - RED */
 
-#if ! FILTER_DIRECT
+#if FILTER_LUT
 #define WLUT_WIDTH 1024       /* size of the filter cache */
 #endif
 
@@ -499,7 +499,7 @@ MagickExport MagickBooleanType ResamplePixelColor(
             *pixel=resample_filter->average_pixel; /* FAILED */
             break;
           }
-          indexes=(IndexPacket *) GetCacheViewAuthenticIndexQueue(average_view);
+          indexes=GetCacheViewVirtualIndexQueue(average_view);
           SetMagickPixelPacket(resample_filter->image,pixels,indexes,
             &(resample_filter->average_pixel));
           average_view=DestroyCacheView(average_view);
@@ -533,9 +533,10 @@ MagickExport MagickBooleanType ResamplePixelColor(
               divisor_c += weight;
 
               /* alpha blend */
-              resample_filter->average_pixel.red /= divisor_c;
-              resample_filter->average_pixel.green /= divisor_c;
-              resample_filter->average_pixel.blue /= divisor_c;
+              divisor_c = MagickSafeReciprocal(divisor_c);
+              resample_filter->average_pixel.red *= divisor_c;
+              resample_filter->average_pixel.green *= divisor_c;
+              resample_filter->average_pixel.blue *= divisor_c;
               resample_filter->average_pixel.opacity /= 2; /* 50% blend */
 
             }
@@ -608,8 +609,10 @@ MagickExport MagickBooleanType ResamplePixelColor(
       weight = 0.0;
 #if FILTER_LUT
       /* Note that the ellipse has been pre-scaled so F = WLUT_WIDTH */
-      if (((int) Q >= 0) && ((int) Q < WLUT_WIDTH)) {
-        weight = resample_filter->filter_lut[(int) Q];
+      /* compare as double first: converting an out-of-range double to int
+         is undefined behaviour and differs between x86, ARM and POWER */
+      if ((Q >= 0.0) && (Q < (double) WLUT_WIDTH)) {
+        weight = resample_filter->filter_lut[(ssize_t) Q];
 #else
       /* Note that the ellipse has been pre-scaled so F = support^2 */
       if ((Q >= 0.0) && (Q < resample_filter->F)) {
@@ -626,7 +629,8 @@ MagickExport MagickBooleanType ResamplePixelColor(
         pixel->red   += weight*(MagickRealType) pixels->red;
         pixel->green += weight*(MagickRealType) pixels->green;
         pixel->blue  += weight*(MagickRealType) pixels->blue;
-        if (pixel->colorspace == CMYKColorspace)
+        if ((pixel->colorspace == CMYKColorspace) &&
+            (indexes != (const IndexPacket *) NULL))
           pixel->index += weight*(MagickRealType) (*indexes);
         divisor_c += weight;
 
@@ -648,7 +652,8 @@ MagickExport MagickBooleanType ResamplePixelColor(
       }
 #endif
       pixels++;
-      indexes++;
+      if (indexes != (const IndexPacket *) NULL)
+        indexes++;
       Q += DQ;
       DQ += DDQ;
     }
@@ -1173,7 +1178,14 @@ MagickExport void ScaleResampleFilter(ResampleFilter *resample_filter,
      the average of the whole image is needed to get a reasonable
      result. Calculate only as needed.
   */
-  if ( (4*A*C - B*B) > MagickMaximumValue ) {
+  /* The negated comparisons also catch NaN coefficients (from NaN or
+     infinite derivatives), and a non-positive determinant (a degenerate
+     ellipse) which would otherwise divide by zero below.  Either case would
+     feed NaN into the float-to-integer conversions in ResamplePixelColor(),
+     which is undefined behaviour and platform dependent.
+  */
+  if ( !((4*A*C - B*B) <= MagickMaximumValue) ||
+       !((A*C - 0.25*B*B) > 0.0) || !(A > 0.0) ) {
     resample_filter->limit_reached = MagickTrue;
     return;
   }
@@ -1203,8 +1215,8 @@ MagickExport void ScaleResampleFilter(ResampleFilter *resample_filter,
    * This limit needs more work, as it is too slow for larger images
    * with tiled views of the horizon.
   */
-  if ( (resample_filter->Uwidth * resample_filter->Vlimit)
-         > (4.0*resample_filter->image_area)) {
+  if ( !((resample_filter->Uwidth * resample_filter->Vlimit)
+         <= (4.0*resample_filter->image_area)) ) {
     resample_filter->limit_reached = MagickTrue;
     return;
   }
