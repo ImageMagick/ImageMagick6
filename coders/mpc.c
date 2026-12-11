@@ -259,7 +259,11 @@ static Image *ReadMPCImage(const ImageInfo *image_info,ExceptionInfo *exception)
           {
             c=ReadBlobByte(image);
             if (c == (int) '\\')
-              c=ReadBlobByte(image);
+              {
+                c=ReadBlobByte(image);
+                if (c == EOF)
+                  break;
+              }
             else
               if ((c == EOF) || (c == (int) '}'))
                 break;
@@ -319,34 +323,44 @@ static Image *ReadMPCImage(const ImageInfo *image_info,ExceptionInfo *exception)
                   }
                 while ((c != (int) '{') && (c != (int) '}') && (c != EOF))
                 {
+                  if (c == (int) '\\')
+                    {
+                      /*
+                        Escaped character (e.g. \{, \} or \\): store it
+                        verbatim, wherever it occurs in the value.
+                      */
+                      c=ReadBlobByte(image);
+                      if (c == EOF)
+                        break;
+                    }
                   if ((size_t) (p-options+1) >= length)
                     {
+                      size_t
+                        used;
+
+                      used=(size_t) (p-options);
                       *p='\0';
                       length<<=1;
                       options=(char *) ResizeQuantumMemory(options,length+
                         MaxTextExtent,sizeof(*options));
                       if (options == (char *) NULL)
                         break;
-                      p=options+strlen(options);
+                      p=options+used;
                     }
                   *p++=(char) c;
                   c=ReadBlobByte(image);
-                  if (c == '\\')
-                    {
-                      c=ReadBlobByte(image);
-                      if ((c == (int) '{') || (c == (int) '}'))
-                        {
-                          *p++=(char) c;
-                          c=ReadBlobByte(image);
-                        }
-                    }
                   if (*options != '{')
                     if (isspace((int) ((unsigned char) c)) != 0)
                       break;
                 }
                 if (options == (char *) NULL)
-                  ThrowReaderException(ResourceLimitError,
-                    "MemoryAllocationFailed");
+                  {
+                    if (profiles != (LinkedListInfo *) NULL)
+                      profiles=DestroyLinkedList(profiles,
+                        RelinquishMagickMemory);
+                    ThrowReaderException(ResourceLimitError,
+                      "MemoryAllocationFailed");
+                  }
               }
             *p='\0';
             if (*options == '{')
@@ -494,6 +508,18 @@ static Image *ReadMPCImage(const ImageInfo *image_info,ExceptionInfo *exception)
                 if (LocaleCompare(keyword,"gamma") == 0)
                   {
                     image->gamma=StringToDouble(options,(char **) NULL);
+                    break;
+                  }
+                if (LocaleCompare(keyword,"gravity") == 0)
+                  {
+                    ssize_t
+                      gravity;
+
+                    gravity=ParseCommandOption(MagickGravityOptions,MagickFalse,
+                      options);
+                    if (gravity < 0)
+                      break;
+                    image->gravity=(GravityType) gravity;
                     break;
                   }
                 if (LocaleCompare(keyword,"green-primary") == 0)
@@ -663,8 +689,10 @@ static Image *ReadMPCImage(const ImageInfo *image_info,ExceptionInfo *exception)
                   {
                     flags=ParseGeometry(options,&geometry_info);
                     image->chromaticity.red_primary.x=geometry_info.rho;
-                    if ((flags & SigmaValue) != 0)
-                      image->chromaticity.red_primary.y=geometry_info.sigma;
+                    image->chromaticity.red_primary.y=geometry_info.sigma;
+                    if ((flags & SigmaValue) == 0)
+                      image->chromaticity.red_primary.y=
+                        image->chromaticity.red_primary.x;
                     break;
                   }
                 if (LocaleCompare(keyword,"rendering-intent") == 0)
@@ -723,6 +751,7 @@ static Image *ReadMPCImage(const ImageInfo *image_info,ExceptionInfo *exception)
                     geometry=GetPageGeometry(options);
                     (void) ParseAbsoluteGeometry(geometry,&image->tile_offset);
                     geometry=DestroyString(geometry);
+                    break;
                   }
                 if (LocaleCompare(keyword,"type") == 0)
                   {
@@ -818,6 +847,8 @@ static Image *ReadMPCImage(const ImageInfo *image_info,ExceptionInfo *exception)
         ThrowReaderException(CacheError,"IncompatibleAPI");
       }
     nonce=DestroyStringInfo(nonce);
+    if (image->storage_class != PseudoClass)
+      image->colors=0;
     if (image->montage != (char *) NULL)
       {
         char
@@ -905,7 +936,8 @@ static Image *ReadMPCImage(const ImageInfo *image_info,ExceptionInfo *exception)
           Create image colormap.
         */
         packet_size=(size_t) (3UL*depth/8UL);
-        if ((MagickSizeType) (packet_size*image->colors) > GetBlobSize(image))
+        if ((image->colors > MaxColormapSize) ||
+            (((MagickSizeType) packet_size*image->colors) > GetBlobSize(image)))
           ThrowReaderException(CorruptImageError,"InsufficientImageDataInFile");
         image->colormap=(PixelPacket *) AcquireQuantumMemory(image->colors+1,
           sizeof(*image->colormap));
@@ -995,6 +1027,38 @@ static Image *ReadMPCImage(const ImageInfo *image_info,ExceptionInfo *exception)
     if ((AcquireMagickResource(WidthResource,image->columns) == MagickFalse) ||
         (AcquireMagickResource(HeightResource,image->rows) == MagickFalse))
       ThrowReaderException(ImageError,"WidthOrHeightExceedsLimit");
+    {
+      MagickSizeType
+        cache_extent,
+        limit,
+        packet_size;
+
+      struct stat
+        attributes;
+
+      /*
+        The pixel cache file must hold every pixel this header describes
+        (the same layout OpenPixelCache() uses); otherwise attaching it
+        would map memory past the end of the file.
+      */
+      limit=(~((MagickSizeType) 0)) >> 1;
+      packet_size=(MagickSizeType) sizeof(PixelPacket);
+      if ((image->storage_class == PseudoClass) ||
+          (image->colorspace == CMYKColorspace))
+        packet_size+=(MagickSizeType) sizeof(IndexPacket);
+      if ((offset < 0) ||
+          ((MagickSizeType) image->columns > (limit/packet_size/image->rows)))
+        ThrowReaderException(CacheError,"UnableToPersistPixelCache");
+      cache_extent=(MagickSizeType) image->columns*image->rows*packet_size;
+      if (cache_extent > (limit-(MagickSizeType) offset))
+        ThrowReaderException(CacheError,"UnableToPersistPixelCache");
+      (void) memset(&attributes,0,sizeof(attributes));
+      if ((GetPathAttributes(cache_filename,&attributes) == MagickFalse) ||
+          (attributes.st_size < 0) ||
+          ((MagickSizeType) attributes.st_size <
+           ((MagickSizeType) offset+cache_extent)))
+        ThrowReaderException(CacheError,"UnableToPersistPixelCache");
+    }
     /*
       Attach persistent pixel cache.
     */
@@ -1406,7 +1470,8 @@ static MagickBooleanType WriteMPCImage(const ImageInfo *image_info,Image *image)
 
           length=strlen(value);
           for (i=0; i < (ssize_t) length; i++)
-            if (isspace((int) ((unsigned char) value[i])) != 0)
+            if ((isspace((int) ((unsigned char) value[i])) != 0) ||
+                (value[i] == '{') || (value[i] == '}') || (value[i] == '\\'))
               break;
           if ((i == (ssize_t) length) && (i != 0))
             (void) WriteBlob(image,length,(const unsigned char *) value);
@@ -1414,12 +1479,14 @@ static MagickBooleanType WriteMPCImage(const ImageInfo *image_info,Image *image)
             {
               (void) WriteBlobByte(image,'{');
               if ((strchr(value,'{') == (char *) NULL) &&
-                  (strchr(value,'}') == (char *) NULL))
+                  (strchr(value,'}') == (char *) NULL) &&
+                  (strchr(value,'\\') == (char *) NULL))
                 (void) WriteBlob(image,length,(const unsigned char *) value);
               else
                 for (i=0; i < (ssize_t) length; i++)
                 {
-                  if ((value[i] == (int) '{') || (value[i] == (int) '}'))
+                  if ((value[i] == (int) '{') || (value[i] == (int) '}') ||
+                      (value[i] == (int) '\\'))
                     (void) WriteBlobByte(image,'\\');
                   (void) WriteBlobByte(image,(unsigned char) value[i]);
                 }
@@ -1478,7 +1545,7 @@ static MagickBooleanType WriteMPCImage(const ImageInfo *image_info,Image *image)
         colormap=(unsigned char *) AcquireQuantumMemory(image->colors,
           packet_size*sizeof(*colormap));
         if (colormap == (unsigned char *) NULL)
-          return(MagickFalse);
+          ThrowWriterException(ResourceLimitError,"MemoryAllocationFailed");
         /*
           Write colormap to file.
         */

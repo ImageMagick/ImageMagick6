@@ -267,8 +267,7 @@ static void PushRunlengthPacket(Image *image,const unsigned char *pixels,
           if (image->matte != MagickFalse)
             {
               p=PushShortPixel(MSBEndian,p,&quantum);
-              pixel->opacity=(Quantum) ((size_t) quantum >> (image->depth-
-                MAGICKCORE_QUANTUM_DEPTH));
+              pixel->opacity=ScaleShortToQuantum(quantum);
             }
           break;
         }
@@ -281,8 +280,7 @@ static void PushRunlengthPacket(Image *image,const unsigned char *pixels,
           if (image->matte != MagickFalse)
             {
               p=PushLongPixel(MSBEndian,p,&quantum);
-              pixel->opacity=(Quantum) ((size_t) quantum >> (image->depth-
-                MAGICKCORE_QUANTUM_DEPTH));
+              pixel->opacity=ScaleLongToQuantum(quantum);
             }
           break;
         }
@@ -290,6 +288,12 @@ static void PushRunlengthPacket(Image *image,const unsigned char *pixels,
       *length=((size_t) *p++)+1;
       return;
     }
+  /*
+    Samples are scaled with the Scale*ToQuantum() macros rather than shifted
+    by (depth-MAGICKCORE_QUANTUM_DEPTH): that shift is negative on Q32/Q64
+    builds and exceeds the operand width for depth 64 or a 32-bit size_t,
+    both of which are undefined behavior in C.
+  */
   switch (image->depth)
   {
     case 8:
@@ -326,30 +330,25 @@ static void PushRunlengthPacket(Image *image,const unsigned char *pixels,
         quantum;
 
       p=PushShortPixel(MSBEndian,p,&quantum);
-      SetPixelRed(pixel,(size_t) quantum >> (image->depth-
-        MAGICKCORE_QUANTUM_DEPTH));
-      SetPixelGreen(pixel,ScaleCharToQuantum((unsigned char) quantum));
-      SetPixelBlue(pixel,ScaleCharToQuantum((unsigned char) quantum));
+      SetPixelRed(pixel,ScaleShortToQuantum(quantum));
+      SetPixelGreen(pixel,ScaleShortToQuantum(quantum));
+      SetPixelBlue(pixel,ScaleShortToQuantum(quantum));
       if (IsGrayColorspace(image->colorspace) == MagickFalse)
         {
           p=PushShortPixel(MSBEndian,p,&quantum);
-          SetPixelGreen(pixel,(size_t) quantum >> (image->depth-
-            MAGICKCORE_QUANTUM_DEPTH));
+          SetPixelGreen(pixel,ScaleShortToQuantum(quantum));
           p=PushShortPixel(MSBEndian,p,&quantum);
-          SetPixelBlue(pixel,(size_t) quantum >> (image->depth-
-            MAGICKCORE_QUANTUM_DEPTH));
+          SetPixelBlue(pixel,ScaleShortToQuantum(quantum));
         }
       if (image->colorspace == CMYKColorspace)
         {
           p=PushShortPixel(MSBEndian,p,&quantum);
-          SetPixelBlack(index,(size_t) quantum >> (image->depth-
-            MAGICKCORE_QUANTUM_DEPTH));
+          SetPixelBlack(index,ScaleShortToQuantum(quantum));
         }
       if (image->matte != MagickFalse)
         {
           p=PushShortPixel(MSBEndian,p,&quantum);
-          SetPixelOpacity(pixel,(size_t) quantum >> (image->depth-
-            MAGICKCORE_QUANTUM_DEPTH));
+          SetPixelOpacity(pixel,ScaleShortToQuantum(quantum));
         }
       break;
     }
@@ -360,30 +359,25 @@ static void PushRunlengthPacket(Image *image,const unsigned char *pixels,
         quantum;
 
       p=PushLongPixel(MSBEndian,p,&quantum);
-      SetPixelRed(pixel,quantum >> ((size_t) image->depth-
-        MAGICKCORE_QUANTUM_DEPTH));
-      SetPixelGreen(pixel,ScaleCharToQuantum(quantum));
-      SetPixelBlue(pixel,ScaleCharToQuantum(quantum));
+      SetPixelRed(pixel,ScaleLongToQuantum(quantum));
+      SetPixelGreen(pixel,ScaleLongToQuantum(quantum));
+      SetPixelBlue(pixel,ScaleLongToQuantum(quantum));
       if (IsGrayColorspace(image->colorspace) == MagickFalse)
         {
           p=PushLongPixel(MSBEndian,p,&quantum);
-          SetPixelGreen(pixel,(size_t) quantum >> (image->depth-
-            MAGICKCORE_QUANTUM_DEPTH));
+          SetPixelGreen(pixel,ScaleLongToQuantum(quantum));
           p=PushLongPixel(MSBEndian,p,&quantum);
-          SetPixelBlue(pixel,(size_t) quantum >> (image->depth-
-            MAGICKCORE_QUANTUM_DEPTH));
+          SetPixelBlue(pixel,ScaleLongToQuantum(quantum));
         }
       if (image->colorspace == CMYKColorspace)
         {
           p=PushLongPixel(MSBEndian,p,&quantum);
-          SetPixelIndex(index,(size_t) quantum >> (image->depth-
-            MAGICKCORE_QUANTUM_DEPTH));
+          SetPixelBlack(index,ScaleLongToQuantum(quantum));
         }
       if (image->matte != MagickFalse)
         {
           p=PushLongPixel(MSBEndian,p,&quantum);
-          SetPixelOpacity(pixel,(size_t) quantum >> (image->depth-
-            MAGICKCORE_QUANTUM_DEPTH));
+          SetPixelOpacity(pixel,ScaleLongToQuantum(quantum));
         }
       break;
     }
@@ -640,34 +634,44 @@ static Image *ReadMIFFImage(const ImageInfo *image_info,
                   }
                 while ((c != (int) '{') && (c != (int) '}') && (c != EOF))
                 {
+                  if (c == (int) '\\')
+                    {
+                      /*
+                        Escaped character (e.g. \{, \} or \\): store it
+                        verbatim, wherever it occurs in the value.
+                      */
+                      c=ReadBlobByte(image);
+                      if (c == EOF)
+                        break;
+                    }
                   if ((size_t) (p-options+1) >= length)
                     {
+                      size_t
+                        used;
+
+                      used=(size_t) (p-options);
                       *p='\0';
                       length<<=1;
                       options=(char *) ResizeQuantumMemory(options,length+
                         MaxTextExtent,sizeof(*options));
                       if (options == (char *) NULL)
                         break;
-                      p=options+strlen(options);
+                      p=options+used;
                     }
                   *p++=(char) c;
                   c=ReadBlobByte(image);
-                  if (c == '\\')
-                    {
-                      c=ReadBlobByte(image);
-                      if ((c == (int) '{') || (c == (int) '}'))
-                        {
-                          *p++=(char) c;
-                          c=ReadBlobByte(image);
-                        }
-                    }
                   if (*options != '{')
                     if (isspace((int) ((unsigned char) c)) != 0)
                       break;
                 }
                 if (options == (char *) NULL)
-                  ThrowMIFFException(ResourceLimitError,
-                    "MemoryAllocationFailed");
+                  {
+                    if (profiles != (LinkedListInfo *) NULL)
+                      profiles=DestroyLinkedList(profiles,
+                        RelinquishMagickMemory);
+                    ThrowMIFFException(ResourceLimitError,
+                      "MemoryAllocationFailed");
+                  }
               }
             *p='\0';
             if (*options == '{')
@@ -954,7 +958,7 @@ static Image *ReadMIFFImage(const ImageInfo *image_info,
                         options=DestroyString(options);
                         profiles=DestroyLinkedList(profiles,
                           RelinquishMagickMemory);
-                        ThrowReaderException(ResourceLimitError,
+                        ThrowMIFFException(ResourceLimitError,
                           "TooManyProfiles");
                       }
                     (void) AppendValueToLinkedList(profiles,
@@ -1162,7 +1166,7 @@ static Image *ReadMIFFImage(const ImageInfo *image_info,
         if (image->previous == (Image *) NULL)
           ThrowMIFFException(CorruptImageError,"ImproperImageHeader");
         DeleteImageFromList(&image);
-        (void) ThrowMagickException(&image->exception,GetMagickModule(),
+        (void) ThrowMagickException(exception,GetMagickModule(),
           CorruptImageError,"ImproperImageHeader","`%s'",image->filename);
         break;
       }
@@ -1191,7 +1195,13 @@ static Image *ReadMIFFImage(const ImageInfo *image_info,
               image->directory=(char *) ResizeQuantumMemory(image->directory,
                 extent+MaxTextExtent,sizeof(*image->directory));
               if (image->directory == (char *) NULL)
-                ThrowMIFFException(CorruptImageError,"UnableToReadImageData");
+                {
+                  if (profiles != (LinkedListInfo *) NULL)
+                    profiles=DestroyLinkedList(profiles,
+                      RelinquishMagickMemory);
+                  ThrowMIFFException(CorruptImageError,
+                    "UnableToReadImageData");
+                }
               p=image->directory+length;
             }
           c=ReadBlobByte(image);
@@ -1371,12 +1381,37 @@ static Image *ReadMIFFImage(const ImageInfo *image_info,
     if (image->colorspace == CMYKColorspace)
       packet_size+=quantum_info->depth/8;
     if (image->compression == RLECompression)
-      packet_size++;
+      {
+        /*
+          The run-length decoder only understands 8, 16, and 32-bit integer
+          samples (the encoder never writes anything else).
+        */
+        if ((quantum_info->format == FloatingPointQuantumFormat) ||
+            ((quantum_info->depth != 8) && (quantum_info->depth != 16) &&
+             (quantum_info->depth != 32)))
+          ThrowMIFFException(CorruptImageError,"ImageDepthNotSupported");
+        packet_size++;
+      }
+    if ((packet_size == 0) ||
+        (HeapOverflowSanityCheck(packet_size,image->columns) != MagickFalse))
+      ThrowMIFFException(ResourceLimitError,"MemoryAllocationFailed");
     compress_extent=MagickMax(MagickMax(BZipMaxExtent(packet_size*
       image->columns),LZMAMaxExtent(packet_size*image->columns)),
       ZipMaxExtent(packet_size*image->columns));
     if (compress_extent < (packet_size*image->columns))
       ThrowMIFFException(ResourceLimitError,"MemoryAllocationFailed");
+    if (((image->compression == BZipCompression) ||
+         (image->compression == LZMACompression) ||
+         (image->compression == LZWCompression) ||
+         (image->compression == ZipCompression)) &&
+        (compress_extent != (size_t) ((unsigned int) compress_extent)))
+      {
+        /*
+          Stream chunk lengths and the zlib/bzlib buffer counters are 32-bit
+          on every platform; refuse rows that would be truncated.
+        */
+        ThrowMIFFException(CorruptImageError,"UnableToReadImageData");
+      }
     compress_pixels=(unsigned char *) AcquireQuantumMemory(compress_extent,
       sizeof(*compress_pixels));
     if (compress_pixels == (unsigned char *) NULL)
@@ -1515,7 +1550,7 @@ static Image *ReadMIFFImage(const ImageInfo *image_info,
                 length=(size_t) BZipMaxExtent(packet_size*image->columns);
                 if (version != 0.0)
                   length=(size_t) ReadBlobMSBLong(image);
-                if (length < compress_extent)
+                if (length <= compress_extent)
                   bzip_info.avail_in=(unsigned int) ReadBlob(image,length,
                     (unsigned char *) bzip_info.next_in);
                 if ((length > compress_extent) ||
@@ -2166,7 +2201,14 @@ static MagickBooleanType WriteMIFFImage(const ImageInfo *image_info,
           (image->depth < 16))
         {
           status=SetQuantumFormat(image,quantum_info,UnsignedQuantumFormat);
-          status=SetQuantumDepth(image,quantum_info,image->depth);
+          if (status != MagickFalse)
+            status=SetQuantumDepth(image,quantum_info,image->depth);
+          if (status == MagickFalse)
+            {
+              quantum_info=DestroyQuantumInfo(quantum_info);
+              ThrowWriterException(ResourceLimitError,
+                "MemoryAllocationFailed");
+            }
         }
     compression=UndefinedCompression;
     if (image_info->compression != UndefinedCompression)
@@ -2206,9 +2248,11 @@ static MagickBooleanType WriteMIFFImage(const ImageInfo *image_info,
     length=MagickMax(MagickMax(BZipMaxExtent(packet_size*
       image->columns),LZMAMaxExtent(packet_size*image->columns)),
       ZipMaxExtent(packet_size*image->columns));
-    if ((compression == BZipCompression) || (compression == ZipCompression))
+    if ((compression == BZipCompression) ||
+        (compression == LZMACompression) ||
+        (compression == LZWCompression) || (compression == ZipCompression))
       if (length != (size_t) ((unsigned int) length))
-        compression=NoCompression;
+        compression=NoCompression;  /* chunk lengths are 32-bit on disk */
     compress_pixels=(unsigned char *) AcquireQuantumMemory(length,
       sizeof(*compress_pixels));
     if (compress_pixels == (unsigned char *) NULL)
@@ -2430,7 +2474,7 @@ static MagickBooleanType WriteMIFFImage(const ImageInfo *image_info,
           length=strlen(value);
           for (i=0; i < (ssize_t) length; i++)
             if ((isspace((int) ((unsigned char) value[i])) != 0) ||
-                (value[i] == '{') || (value[i] == '}'))
+                (value[i] == '{') || (value[i] == '}') || (value[i] == '\\'))
               break;
           if ((i == (ssize_t) length) && (i != 0))
             (void) WriteBlob(image,length,(const unsigned char *) value);
@@ -2438,7 +2482,8 @@ static MagickBooleanType WriteMIFFImage(const ImageInfo *image_info,
             {
               (void) WriteBlobByte(image,'{');
               if ((strchr(value,'{') == (char *) NULL) &&
-                  (strchr(value,'}') == (char *) NULL))
+                  (strchr(value,'}') == (char *) NULL) &&
+                  (strchr(value,'\\') == (char *) NULL))
                 (void) WriteBlob(image,length,(const unsigned char *) value);
               else
                 for (i=0; i < (ssize_t) length; i++)
@@ -2505,6 +2550,8 @@ static MagickBooleanType WriteMIFFImage(const ImageInfo *image_info,
           packet_size*sizeof(*colormap));
         if (colormap == (unsigned char *) NULL)
           {
+            compress_pixels=(unsigned char *) RelinquishMagickMemory(
+              compress_pixels);
             quantum_info=DestroyQuantumInfo(quantum_info);
             ThrowWriterException(ResourceLimitError,"MemoryAllocationFailed");
           }
@@ -2596,7 +2643,8 @@ static MagickBooleanType WriteMIFFImage(const ImageInfo *image_info,
         allocator.opaque=(void *) NULL;
         lzma_info=initialize_lzma;
         lzma_info.allocator=&allocator;
-        code=lzma_easy_encoder(&lzma_info,image->quality/10,LZMA_CHECK_SHA256);
+        code=lzma_easy_encoder(&lzma_info,(uint32_t) MagickMin(
+          image->quality/10,9),LZMA_CHECK_SHA256);
         if (code != LZMA_OK)
           status=MagickFalse;
         break;
@@ -2865,6 +2913,8 @@ static MagickBooleanType WriteMIFFImage(const ImageInfo *image_info,
     }
     quantum_info=DestroyQuantumInfo(quantum_info);
     compress_pixels=(unsigned char *) RelinquishMagickMemory(compress_pixels);
+    if (status == MagickFalse)
+      break;
     if (GetNextImageInList(image) == (Image *) NULL)
       break;
     image=SyncNextImageInList(image);
