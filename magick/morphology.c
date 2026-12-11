@@ -538,6 +538,8 @@ MagickExport KernelInfo *AcquireKernelInfo(const char *kernel_string)
           {
             if (kernel != (KernelInfo *) NULL)
               kernel=DestroyKernelInfo(kernel);
+            if (kernel_cache != (char *) NULL)
+              kernel_cache=DestroyString(kernel_cache);
             return((KernelInfo *) NULL);
           }
 
@@ -1320,13 +1322,18 @@ MagickExport KernelInfo *AcquireKernelBuiltIn(const KernelInfoType type,
         if (AcquireKernelValues(kernel) == MagickFalse)
           return(DestroyKernelInfo(kernel));
 
-        /* set all kernel values within diamond area to scale given */
+        /* Outer product of two rows of Pascal's triangle.  Each binomial
+        ** coefficient is computed separately and the product is formed in
+        ** double precision, as 'alpha*order_f' overflows size_t for larger
+        ** orders (on both 32 and 64 bit platforms).
+        */
         for ( i=0, v=0; v < (ssize_t)kernel->height; v++)
-          { size_t
-              alpha = order_f / ( fact((size_t) v) * fact(kernel->height-v-1) );
+          { double
+              alpha = (double) (order_f /
+                ( fact((size_t) v) * fact(kernel->height-v-1) ));
             for ( u=0; u < (ssize_t)kernel->width; u++, i++)
-              kernel->positive_range += kernel->values[i] = (double)
-                (alpha * order_f / ( fact((size_t) u) * fact(kernel->height-u-1) ));
+              kernel->positive_range += kernel->values[i] = alpha * (double)
+                (order_f / ( fact((size_t) u) * fact(kernel->width-u-1) ));
           }
         kernel->minimum = 1.0;
         kernel->maximum = kernel->values[kernel->x+kernel->y*kernel->width];
@@ -2200,6 +2207,10 @@ MagickExport KernelInfo *CloneKernelInfo(const KernelInfo *kernel)
   if (new_kernel == (KernelInfo *) NULL)
     return(new_kernel);
   *new_kernel=(*kernel); /* copy values in structure */
+  /* Detach the copied list pointer, so a failure below can never destroy
+  ** the caller's (original) kernel list through the shared 'next'.
+  */
+  new_kernel->next=(KernelInfo *) NULL;
 
   /* replace the values with a copy of the values */
   if (AcquireKernelValues(new_kernel) == MagickFalse)
@@ -2465,6 +2476,8 @@ static void CalcKernelMetaData(KernelInfo *kernel)
   kernel->negative_range = kernel->positive_range = 0.0;
   for (i=0; i < (kernel->width*kernel->height); i++)
     {
+      if ( IsNaN(kernel->values[i]) )
+        continue;  /* not part of the kernel - do not poison the meta-data */
       if ( fabs(kernel->values[i]) < MagickEpsilon )
         kernel->values[i] = 0.0;
       ( kernel->values[i] < 0)
@@ -2733,7 +2746,11 @@ static ssize_t MorphologyPrimitive(const Image *image, Image *result_image,
           { /* No 'Sync' involved.
             ** Convolution is simple greyscale channel operation
             */
-            for (v=0; v < (ssize_t) kernel->height; v++) {
+            /* NOTE: pointers advance in the loop header so that a 'nan'
+            ** (not part of kernel) value does not desynchronise them.
+            */
+            for (v=0; v < (ssize_t) kernel->height;
+                 v++, k--, k_pixels++, k_indexes++) {
               if ( IsNaN(*k) ) continue;
               result.red     += (*k)*(double) GetPixelRed(k_pixels);
               result.green   += (*k)*(double) GetPixelGreen(k_pixels);
@@ -2741,9 +2758,6 @@ static ssize_t MorphologyPrimitive(const Image *image, Image *result_image,
               result.opacity += (*k)*(double) GetPixelOpacity(k_pixels);
               if ( image->colorspace == CMYKColorspace)
                 result.index += (*k)*(double) (*k_indexes);
-              k--;
-              k_pixels++;
-              k_indexes++;
             }
             if ((channel & RedChannel) != 0)
               SetPixelRed(q,ClampToQuantum(result.red));
@@ -2774,7 +2788,8 @@ static ssize_t MorphologyPrimitive(const Image *image, Image *result_image,
 
             count=0;
             gamma=0.0;
-            for (v=0; v < (ssize_t) kernel->height; v++) {
+            for (v=0; v < (ssize_t) kernel->height;
+                 v++, k--, k_pixels++, k_indexes++) {
               if ( IsNaN(*k) ) continue;
               alpha=QuantumScale*((double) QuantumRange-(double)
                 GetPixelOpacity(k_pixels));
@@ -2787,9 +2802,6 @@ static ssize_t MorphologyPrimitive(const Image *image, Image *result_image,
               result.opacity += (*k)*(double) GetPixelOpacity(k_pixels);
               if ( image->colorspace == CMYKColorspace)
                 result.index += alpha*(double) (*k_indexes);
-              k--;
-              k_pixels++;
-              k_indexes++;
             }
             /* Sync'ed channels, all channels are modified */
             gamma=MagickSafeReciprocal(gamma);
@@ -2837,7 +2849,7 @@ static ssize_t MorphologyPrimitive(const Image *image, Image *result_image,
     for (i=0; i < (ssize_t) GetOpenMPMaximumThreads(); i++)
       changed+=changes[i];
     changes=(size_t *) RelinquishMagickMemory(changes);
-    return(status ? (ssize_t) changed : 0);
+    return(status ? (ssize_t) changed : -1);  /* -1 reports failure */
   }
 
   /*
@@ -4409,7 +4421,9 @@ MagickExport Image *MorphologyImageChannel(const Image *image,
         if ( curr_kernel == kernel )
           curr_kernel = CloneKernelInfo(kernel);
         if (curr_kernel == (KernelInfo *) NULL) {
-          curr_kernel=DestroyKernelInfo(curr_kernel);
+          (void) ThrowMagickException(exception,GetMagickModule(),
+            ResourceLimitError,"MemoryAllocationFailed","`%s'",
+            image->filename);
           return((Image *) NULL);
         }
         ScaleGeometryKernelInfo(curr_kernel, artifact);
@@ -4432,9 +4446,14 @@ MagickExport Image *MorphologyImageChannel(const Image *image,
       *artifact;
     compose = UndefinedCompositeOp;  /* use default for method */
     artifact = GetImageArtifact(image,"morphology:compose");
-    if ( artifact != (const char *) NULL)
-      compose = (CompositeOperator) ParseCommandOption(
-                             MagickComposeOptions,MagickFalse,artifact);
+    if ( artifact != (const char *) NULL) {
+      ssize_t
+        option;
+
+      option = ParseCommandOption(MagickComposeOptions,MagickFalse,artifact);
+      if ( option >= 0 )  /* ignore an unrecognised compose name */
+        compose = (CompositeOperator) option;
+    }
   }
   /* Apply the Morphology */
   morphology_image = MorphologyApply(image, channel, method, iterations,
@@ -4836,14 +4855,14 @@ MagickExport void ScaleKernelInfo(KernelInfo *kernel,
   kernel->minimum *= (kernel->minimum >= 0.0) ? pos_scale : neg_scale;
 
   /* swap kernel settings if user's scaling factor is negative */
-  if ( scaling_factor < MagickEpsilon ) {
+  if ( scaling_factor < 0.0 ) {
     double t;
     t = kernel->positive_range;
     kernel->positive_range = kernel->negative_range;
     kernel->negative_range = t;
     t = kernel->maximum;
     kernel->maximum = kernel->minimum;
-    kernel->minimum = 1;
+    kernel->minimum = t;
   }
 
   return;

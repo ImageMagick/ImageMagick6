@@ -488,7 +488,13 @@ static double *GenerateCoefficients(const Image *image,
       number_coeff=10;
       break;
     default:
-      perror("unknown method given"); /* just fail assertion */
+      break;
+  }
+  if (number_coeff == 0) {
+    (void) ThrowMagickException(exception,GetMagickModule(),OptionError,
+      "InvalidArgument","%s : 'Unsupported Method'",
+      CommandOptionToMnemonic(MagickDistortOptions, *method) );
+    return((double *) NULL);
   }
 
   /* allocate the array of coefficients needed */
@@ -813,7 +819,7 @@ static double *GenerateCoefficients(const Image *image,
         return((double *) NULL);
       }
       /* Add control points for least squares solving */
-      for (i=0; i < number_arguments; i+=4) {
+      for (i=0; i < number_arguments; i+=cp_size) {
         terms[0]=arguments[i+cp_x];            /*   c0*x   */
         terms[1]=arguments[i+cp_y];            /*   c1*y   */
         terms[2]=1.0;                          /*   c2*1   */
@@ -1435,7 +1441,10 @@ static double *GenerateCoefficients(const Image *image,
       break;
   }
   /* you should never reach this point */
-  perror("no method handler"); /* just fail assertion */
+  coeff=(double *) RelinquishMagickMemory(coeff);
+  (void) ThrowMagickException(exception,GetMagickModule(),OptionError,
+    "InvalidArgument","%s : 'No Method Handler'",
+    CommandOptionToMnemonic(MagickDistortOptions, *method) );
   return((double *) NULL);
 }
 
@@ -1525,14 +1534,14 @@ MagickExport Image *DistortResizeImage(const Image *image,
       */
       (void) SetImageAlphaChannel(tmp_image,SetAlphaChannel);
       resize_image=DistortImage(tmp_image,AffineDistortion,12,distort_args,
-            MagickTrue,exception),
+            MagickTrue,exception);
 
       tmp_image=DestroyImage(tmp_image);
       if ( resize_image == (Image *) NULL )
         return((Image *) NULL);
 
       (void) SetImageAlphaChannel(resize_image,DeactivateAlphaChannel);
-      InheritException(exception,&image->exception);
+      InheritException(exception,&resize_image->exception);
     }
   else
     {
@@ -1548,7 +1557,7 @@ MagickExport Image *DistortResizeImage(const Image *image,
       (void) SeparateImageChannel(tmp_image,TrueAlphaChannel);
       (void) SetImageAlphaChannel(tmp_image,OpaqueAlphaChannel);
       resize_alpha=DistortImage(tmp_image,AffineDistortion,12,distort_args,
-        MagickTrue,exception),
+        MagickTrue,exception);
       tmp_image=DestroyImage(tmp_image);
       if ( resize_alpha == (Image *) NULL )
         return((Image *) NULL);
@@ -1556,13 +1565,14 @@ MagickExport Image *DistortResizeImage(const Image *image,
       /* distort the actual image containing alpha + VP alpha */
       tmp_image=CloneImage(image,0,0,MagickTrue,exception);
       if ( tmp_image == (Image *) NULL )
-        return((Image *) NULL);
-      (void) SetImageVirtualPixelMethod(tmp_image,
-        TransparentVirtualPixelMethod);
+        {
+          resize_alpha=DestroyImage(resize_alpha);
+          return((Image *) NULL);
+        }
       (void) SetImageVirtualPixelMethod(tmp_image,
         TransparentVirtualPixelMethod);
       resize_image=DistortImage(tmp_image,AffineDistortion,12,distort_args,
-        MagickTrue,exception),
+        MagickTrue,exception);
       tmp_image=DestroyImage(tmp_image);
       if ( resize_image == (Image *) NULL)
         {
@@ -1876,7 +1886,8 @@ MagickExport Image *DistortImage(const Image *image,DistortImageMethod method,
           in the mapping function.
         */
         coeff[1] = (double) (Magick2PI*image->columns/coeff[1]);
-        coeff[3] = (double)image->rows/coeff[3];
+        /* radius range is zero for single-row images or equal radii */
+        coeff[3] = (double)image->rows*MagickSafeReciprocal(coeff[3]);
         break;
       }
       case PolarDistortion:
@@ -2401,6 +2412,7 @@ MagickExport Image *DistortImage(const Image *image,DistortImageMethod method,
         validity;  /* how mathematically valid is this the mapping */
 
       MagickBooleanType
+        resampled,  /* per-pixel resample result - thread local */
         sync;
 
       MagickPixelPacket
@@ -2495,7 +2507,7 @@ MagickExport Image *DistortImage(const Image *image,DistortImageMethod method,
             /* Perspective Sampling Point (if valid) */
             if ( validity > 0.0 ) {
               /* divide by r affine, for perspective scaling */
-              scale = 1.0/r;
+              scale = MagickSafeReciprocal(r);
               s.x = p*scale;
               s.y = q*scale;
               /* Perspective Partial Derivatives or Scaling Vectors */
@@ -2535,7 +2547,7 @@ MagickExport Image *DistortImage(const Image *image,DistortImageMethod method,
             /* Handle Special degenerate (non-quadratic) case
              * Currently without horizon anti-aliasing */
             if ( fabs(coeff[9]) < MagickEpsilon )
-              s.y =  -c/b;
+              s.y =  -c*MagickSafeReciprocal(b);
             else {
               c = b*b - 2*coeff[9]*c;
               if ( c < 0.0 )
@@ -2544,7 +2556,8 @@ MagickExport Image *DistortImage(const Image *image,DistortImageMethod method,
                 s.y = ( -b + sqrt(c) )/coeff[9];
             }
             if ( validity > 0.0 )
-              s.x = ( d.x - coeff[1]*s.y) / ( coeff[0] + coeff[2]*s.y );
+              s.x = ( d.x - coeff[1]*s.y)*
+                MagickSafeReciprocal( coeff[0] + coeff[2]*s.y );
 
             /* NOTE: the sign of the square root should be -ve for parts
                      where the source image becomes 'flipped' or 'mirrored'.
@@ -2653,8 +2666,10 @@ MagickExport Image *DistortImage(const Image *image,DistortImageMethod method,
             s.x = coeff[1]*ax;      /* u  = r*atan(x/r) */
             s.y = d.y*cx;           /* v  = y*cos(u/r) */
             /* derivatives... (see personal notes) */
+            /* dv/dy = s.y/d.y = cx, used directly to avoid 0/0 (NaN) on
+               the center row of the distortion */
             ScaleFilter( resample_filter[id],
-                  1.0/(1.0+d.x*d.x), 0.0, -d.x*s.y*cx*cx/coeff[1], s.y/d.y );
+                  1.0/(1.0+d.x*d.x), 0.0, -d.x*s.y*cx*cx/coeff[1], cx );
 #if 0
 if ( i == 0 && j == 0 ) {
   fprintf(stderr, "x=%lf  y=%lf  u=%lf  v=%lf\n", d.x*coeff[1], d.y, s.x, s.y);
@@ -2793,8 +2808,10 @@ if ( d.x == 0.5 && d.y == 0.5 ) {
         }
         else {
           /* resample the source image to find its correct color */
-          status=ResamplePixelColor(resample_filter[id],s.x,s.y,&pixel);
-          if (status == MagickFalse)
+          /* NB: do not assign the shared loop 'status' here, it is written
+             by many OpenMP threads and would lose (or invent) row errors */
+          resampled=ResamplePixelColor(resample_filter[id],s.x,s.y,&pixel);
+          if (resampled == MagickFalse)
             SetPixelPacket(distort_image,&invalid,q,indexes);
           else
             {
@@ -2805,8 +2822,8 @@ if ( d.x == 0.5 && d.y == 0.5 ) {
                 MagickPixelCompositeBlend(&pixel,validity,&invalid,(1.0-validity),
                   &pixel);
               }
+              SetPixelPacket(distort_image,&pixel,q,indexes);
             }
-          SetPixelPacket(distort_image,&pixel,q,indexes);
         }
         q++;
         indexes++;
@@ -2838,7 +2855,8 @@ if ( d.x == 0.5 && d.y == 0.5 ) {
   /* Arc does not return an offset unless 'bestfit' is in effect
      And the user has not provided an overriding 'viewport'.
    */
-  if ( method == ArcDistortion && !bestfit && !viewport_given ) {
+  if ( (distort_image != (Image *) NULL) &&
+       method == ArcDistortion && !bestfit && !viewport_given ) {
     distort_image->page.x = 0;
     distort_image->page.y = 0;
   }
@@ -3001,6 +3019,34 @@ MagickExport Image *SparseColorImage(const Image *image,
   if ( channel & BlueChannel    ) number_colors++;
   if ( channel & IndexChannel   ) number_colors++;
   if ( channel & OpacityChannel ) number_colors++;
+  if ( number_colors == 0 )
+    {
+      (void) ThrowMagickException(exception,GetMagickModule(),OptionError,
+        "InvalidArgument","%s","SparseColor : 'No Channels Selected'");
+      return((Image *) NULL);
+    }
+  /*
+    Only these methods are implemented for SparseColor; any other value
+    (such as a distort-only method cast to this type) would be evaluated
+    with a mismatched coefficient layout.
+  */
+  switch (method)
+  {
+    case BarycentricColorInterpolate:
+    case BilinearColorInterpolate:
+    case PolynomialColorInterpolate:
+    case ShepardsColorInterpolate:
+    case InverseColorInterpolate:
+    case VoronoiColorInterpolate:
+    case ManhattanColorInterpolate:
+      break;
+    default:
+    {
+      (void) ThrowMagickException(exception,GetMagickModule(),OptionError,
+        "InvalidArgument","%s","SparseColor : 'Unsupported Method'");
+      return((Image *) NULL);
+    }
+  }
 
   /*
     Convert input arguments into mapping coefficients, in this case
@@ -3100,7 +3146,7 @@ MagickExport Image *SparseColorImage(const Image *image,
     }
   if (SetImageStorageClass(sparse_image,DirectClass) == MagickFalse)
     { /* if image is ColorMapped - change it to DirectClass */
-      InheritException(exception,&image->exception);
+      InheritException(exception,&sparse_image->exception);
       sparse_image=DestroyImage(sparse_image);
       coeff=(double *) RelinquishMagickMemory(coeff);
       return((Image *) NULL);
@@ -3194,6 +3240,43 @@ MagickExport Image *SparseColorImage(const Image *image,
             if ( channel & OpacityChannel )
               pixel.opacity = coeff[x]*i     + coeff[x+1]*j +
                               coeff[x+2]*i*j + coeff[x+3], x+=4;
+            break;
+          }
+          case PolynomialColorInterpolate:
+          { /* Polynomial fit: coeff[0]=order, coeff[1]=terms per channel,
+               followed by one set of 'nterms' coefficients per channel */
+            ssize_t
+              k,
+              x=2;
+
+            ssize_t
+              nterms=(ssize_t) coeff[1];
+
+            if ( channel & RedChannel ) {
+              pixel.red=0.0;
+              for (k=0; k < nterms; k++)
+                pixel.red+=coeff[x++]*poly_basis_fn(k,(double) i,(double) j);
+            }
+            if ( channel & GreenChannel ) {
+              pixel.green=0.0;
+              for (k=0; k < nterms; k++)
+                pixel.green+=coeff[x++]*poly_basis_fn(k,(double) i,(double) j);
+            }
+            if ( channel & BlueChannel ) {
+              pixel.blue=0.0;
+              for (k=0; k < nterms; k++)
+                pixel.blue+=coeff[x++]*poly_basis_fn(k,(double) i,(double) j);
+            }
+            if ( channel & IndexChannel ) {
+              pixel.index=0.0;
+              for (k=0; k < nterms; k++)
+                pixel.index+=coeff[x++]*poly_basis_fn(k,(double) i,(double) j);
+            }
+            if ( channel & OpacityChannel ) {
+              pixel.opacity=0.0;
+              for (k=0; k < nterms; k++)
+                pixel.opacity+=coeff[x++]*poly_basis_fn(k,(double) i,(double) j);
+            }
             break;
           }
           case InverseColorInterpolate:
