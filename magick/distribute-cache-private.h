@@ -20,6 +20,7 @@
 
 #include "magick/geometry.h"
 #include "magick/exception.h"
+#include "magick/image.h"
 
 #if defined(__cplusplus) || defined(c_plusplus)
 extern "C" {
@@ -28,13 +29,13 @@ extern "C" {
 typedef struct _DistributeCacheInfo
 {
   int
-    file;
+    file;  /* connected socket, or -1 */
 
   uint64_t
-    session_key;
+    session_key;  /* per-connection key; wiped on destroy */
 
   char
-    hostname[MaxTextExtent];
+    hostname[MagickPathExtent];  /* same bound CopyMagickString() uses */
 
   int
     port;

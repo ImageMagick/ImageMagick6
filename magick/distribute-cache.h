@@ -24,8 +24,12 @@
 extern "C" {
 #endif
 
+/*
+  DistributePixelCacheServer() listens on the given TCP port and never
+  returns; it requires the "cache:shared-secret" policy on server and clients.
+*/
 extern MagickExport void
-  DistributePixelCacheServer(const int,ExceptionInfo *);
+  DistributePixelCacheServer(const int port,ExceptionInfo *exception);
 
 #if defined(__cplusplus) || defined(c_plusplus)
 }
