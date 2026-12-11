@@ -4,12 +4,13 @@
 <html lang="en" data-bs-theme="auto">
 
 <head>
+  <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>ImageMagick: Legacy | Security Policy</title>
   <meta name="description" content="ImageMagick is a powerful open-source software suite for creating, editing, converting, and manipulating images in over 200 formats. Ideal for developers, designers, and researchers.">
   <link rel="canonical" href="index.html">
   <meta name="robots" content="index, follow">
-  <meta name="theme-color" content="#000000">
+  <meta name="theme-color" content="#212529">
   <meta name="google-site-verification" content="_bMOCDpkx9ZAzBwb2kF3PRHbfUUdFj2uO8Jd1AXArz4">
   <link rel="shortcut icon" href="../../image/wand.png" type="image/png">
   <link rel="apple-touch-icon" href="../../image/wand.png" type="image/png">
@@ -18,48 +19,122 @@
   <link rel="preload" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/css/bootstrap.min.css" as="style" crossorigin="anonymous">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/css/bootstrap.min.css" crossorigin="anonymous">
 
-  <!-- Accessibility Enhancement -->
+  <!-- Accessibility & Theme Polish -->
   <style>
+    :root {
+      --bs-code-color: revert;
+      --magick-gold: #d4af37;
+      --magick-gold-hover: #e9c03d;
+      --magick-bronze: #b87333;
+    }
+
     html {
-      scroll-padding-top: 110px;
+      scroll-behavior: smooth;
+      scroll-padding-top: 125px;
     }
 
     iframe {
       width: 100% !important;
       max-width: 100% !important;
       height: 400px;
-      border: 1px solid #ccc;
+      border: 1px solid var(--bs-border-color);
       box-sizing: border-box;
+    }
+
+    a.nav-link,
+    a.dropdown-item {
+      transition: color 0.2s ease, text-shadow 0.2s ease;
     }
 
     a.nav-link:hover,
     a.dropdown-item:hover {
       color: #ffc107 !important;
-      text-shadow: 0px 2px 4px rgba(255, 193, 7, 0.8);
-    }
-    .btn-outline-warning {
-      color: #cd7f32;
-      border-color: #cd7f32;
-    }
-    .navbar-brand {
-      color: #d4af37;
-      transition: color 0.3s ease, text-shadow 0.3s ease;
-    }
-    .navbar-brand:hover {
-      color: #e9c03d;
-      text-shadow: 0px 2px 4px rgba(203, 163, 120, 0.6);
-    }
-    :root {
-      --bs-code-color: revert;
-    }
-    .table {
-      table-layout: fixed;   /* force equal distribution of width */
-      width: 100%;           /* table spans full container */
+      text-shadow: 0 2px 6px rgba(255, 193, 7, 0.45);
     }
 
-    .table td, .table th {
-      white-space: normal;     /* allow wrapping */
-      word-break: break-word;  /* break long words/strings */
+    .btn-outline-warning {
+      color: var(--magick-bronze);
+      border-color: var(--magick-bronze);
+    }
+
+    .btn-outline-warning:hover,
+    .btn-outline-warning:focus-visible {
+      color: #1a1a1a;
+      background-color: var(--magick-gold);
+      border-color: var(--magick-gold);
+    }
+
+    [data-bs-theme="dark"] .btn-outline-warning {
+      color: var(--magick-gold);
+      border-color: var(--magick-gold);
+    }
+
+    [data-bs-theme="dark"] .btn-outline-warning:hover,
+    [data-bs-theme="dark"] .btn-outline-warning:focus-visible {
+      color: #1a1a1a;
+      background-color: var(--magick-gold-hover);
+      border-color: var(--magick-gold-hover);
+    }
+
+    .navbar-brand {
+      color: var(--magick-gold);
+      transition: color 0.3s ease, text-shadow 0.3s ease;
+    }
+
+    .navbar-brand:hover {
+      color: var(--magick-gold-hover);
+      text-shadow: 0 2px 6px rgba(212, 175, 55, 0.5);
+    }
+
+    .table {
+      table-layout: fixed;
+      width: 100%;
+    }
+
+    .table td,
+    .table th {
+      white-space: normal;
+      word-break: break-word;
+    }
+
+    @media (min-width: 992px) {
+      .border-start-lg {
+        border-left: var(--bs-border-width) var(--bs-border-style) var(--bs-border-color) !important;
+      }
+    }
+
+    /* Back to Top Button */
+    #backToTop {
+      position: fixed;
+      bottom: 1.5rem;
+      right: 1.5rem;
+      z-index: 1030;
+      width: 2.75rem;
+      height: 2.75rem;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background-color: #212529;
+      color: var(--magick-gold);
+      border: 1px solid var(--magick-gold);
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
+      opacity: 0;
+      visibility: hidden;
+      transform: translateY(10px);
+      transition: opacity 0.25s ease, visibility 0.25s ease, transform 0.25s ease, background-color 0.2s ease, color 0.2s ease;
+    }
+
+    #backToTop.show {
+      opacity: 1;
+      visibility: visible;
+      transform: translateY(0);
+    }
+
+    #backToTop:hover,
+    #backToTop:focus-visible {
+      background-color: var(--magick-gold);
+      color: #1a1a1a;
     }
   </style>
 
@@ -71,29 +146,29 @@
   <meta property="og:url" content="index.html">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="ImageMagick: Legacy">
-  <meta property="og:locale" content="en_us">
+  <meta property="og:locale" content="en_US">
 
   <!-- Twitter Card Meta Tags -->
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:site" content="@imagemagick: legacy">
-  <meta name="twitter:creator" content="@imagemagick: legacy">
+  <meta name="twitter:site" content="@imagemagick">
+  <meta name="twitter:creator" content="@imagemagick">
   <meta name="twitter:title" content="ImageMagick: Legacy | Security Policy">
   <meta name="twitter:description" content="ImageMagick is a powerful open-source software suite for creating, editing, converting, and manipulating images in over 200 formats. Ideal for developers, designers, and researchers.">
   <meta name="twitter:image" content="../../image/logo.png">
   <meta name="twitter:image:alt" content="ImageMagick: Legacy logo and tag line">
 
   <!-- JSON-LD Structured Data -->
- <script type="application/ld+json">
+  <script type="application/ld+json">
   {
     "@context": "https://schema.org",
     "@type": "SoftwareApplication",
     "name": "ImageMagick: Legacy",
-    "url": "ImageMagick: Legacy | Security Policy",
+    "url": "https://legacy.imagemagick.org/script/security-policy.php/",
     "image": "/image/logo.png",
     "description": "ImageMagick is a powerful open-source software suite for creating, editing, converting, and manipulating images in over 200 formats. Ideal for developers, designers, and researchers.",
     "applicationCategory": "Multimedia",
     "operatingSystem": "Windows, macOS, Linux, Unix",
-    "softwareVersion": "6.9.13-56",
+    "softwareVersion": "6.9.13-62",
     "license": "https://imagemagick.org/license/",
     "creator": {
       "@type": "Organization",
@@ -129,9 +204,9 @@
   }
   </script>
 
-  <!-- Google Custom Search -->
-  <script async src="https://localhost/cse.js?cx=8720b81722164487b"></script>
+  <!-- Google Custom Search & Ads -->
   <script async src="https://localhost/pagead/js/adsbygoogle.js?client=ca-pub-3129977114552745" crossorigin="anonymous"></script>
+  <script async src="https://localhost/cse.js?cx=8720b81722164487b"></script>
 </head>
 <body>
   <script>
@@ -149,7 +224,8 @@
         dark: '🌙',
         auto: '🌓'
       };
-      document.getElementById('currentThemeIcon').textContent = iconMap[theme] || '🌓';
+      const iconEl = document.getElementById('currentThemeIcon');
+      if (iconEl) iconEl.textContent = iconMap[theme] || '🌓';
     }
     document.addEventListener('DOMContentLoaded', () => {
       const savedTheme = localStorage.getItem('theme') || 'auto';
@@ -157,71 +233,71 @@
     });
   </script>
 
-  <nav class="navbar navbar-expand-md navbar-dark bg-dark fixed-top">
-  <div class="container-fluid flex-wrap">
-    <div class="w-100 text-center py-1" style="background-color: #fff3cd; color: #664d03; font-size: 0.9rem; margin-bottom: 6px;">
-      <strong>End-of-Life Notice:</strong> ImageMagick 6 will reach end of life on April 1, 2029. <a href="https://github-stories.com/2026/imagemagick-6-end-of-life-announcement/" style="color: #664d03;" rel="noopener noreferrer" target="_blank">Learn more</a>.
-    </div>
-    <a class="navbar-brand fw-bold" href="../../index-2.html" title="ImageMagick: Legacy">ImageMagick: Legacy</a>
-    <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#magick-navbars" aria-controls="magick-navbars" aria-expanded="false" aria-label="Toggle navigation">
-      <span class="navbar-toggler-icon"></span>
-    </button>
+  <nav class="navbar navbar-expand-md navbar-dark bg-dark fixed-top shadow-sm">
+    <div class="container-fluid flex-wrap">
+      <div class="w-100 text-center py-1 px-2 rounded-1" style="background-color: #fff3cd; color: #664d03; font-size: 0.875rem; margin-bottom: 6px;">
+        <strong>End-of-Life Notice:</strong> ImageMagick 6 will reach end of life on April 1, 2029. <a href="https://github-stories.com/2026/imagemagick-6-end-of-life-announcement/" class="fw-semibold" style="color: #664d03;" rel="noopener noreferrer" target="_blank">Learn more</a>.
+      </div>
+      <a class="navbar-brand fw-bold" href="../../index-2.html" title="ImageMagick: Legacy">ImageMagick: Legacy</a>
+      <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#magick-navbars" aria-controls="magick-navbars" aria-expanded="false" aria-label="Toggle navigation">
+        <span class="navbar-toggler-icon"></span>
+      </button>
 
-    <div class="collapse navbar-collapse" id="magick-navbars">
-      <ul class="navbar-nav me-auto">
-        <li class="nav-item">
-          <a class="nav-link " href="../download.php/index.html">Download</a>
-        </li>
-        <li class="nav-item">
-          <a class="nav-link " href="../command-line-tools.php/index.html">Tools</a>
-        </li>
-        <li class="nav-item">
-          <a class="nav-link " href="../command-line-processing.php/index.html">CLI</a>
-        </li>
-        <li class="nav-item">
-          <a class="nav-link " href="../develop.php/index.html">Develop</a>
-        </li>
-        <li class="nav-item">
-          <a class="nav-link" rel="noopener noreferrer" target="_blank" href="https://github.com/ImageMagick/ImageMagick6/discussions">Community</a>
-        </li>
-      </ul>
-      <ul class="navbar-nav ms-auto">
-        <li class="nav-item ms-3">
-          <form class="d-flex form-inline" action="https://legacy.imagemagick.org/script/security-policy.php/">
-            <input class="form-control me-2" type="text" name="q" placeholder="Search site..." aria-label="Search">
-            <button class="btn btn-outline-warning" type="submit" name="sa">Search</button>
-          </form>
-        </li>
-        <li class="nav-item dropdown ms-3">
-          <a class="nav-link dropdown-toggle" href="#" id="themeDropdown" role="button" data-bs-toggle="dropdown" aria-expanded="false">
-            <span id="currentThemeIcon">🌓</span>
-          </a>
-          <ul class="dropdown-menu dropdown-menu-end" aria-labelledby="themeDropdown">
-            <li><a class="dropdown-item" href="#" onclick="setTheme('light')">☀️ Light</a></li>
-            <li><a class="dropdown-item" href="#" onclick="setTheme('dark')">🌙 Dark</a></li>
-            <li><a class="dropdown-item" href="#" onclick="setTheme('auto')">🌓 Auto</a></li>
-          </ul>
-        </li>
-      </ul>
+      <div class="collapse navbar-collapse" id="magick-navbars">
+        <ul class="navbar-nav me-auto">
+          <li class="nav-item">
+            <a class="nav-link " href="../download.php/index.html">Download</a>
+          </li>
+          <li class="nav-item">
+            <a class="nav-link " href="../command-line-tools.php/index.html">Tools</a>
+          </li>
+          <li class="nav-item">
+            <a class="nav-link " href="../command-line-processing.php/index.html">CLI</a>
+          </li>
+          <li class="nav-item">
+            <a class="nav-link " href="../develop.php/index.html">Develop</a>
+          </li>
+          <li class="nav-item">
+            <a class="nav-link" rel="noopener noreferrer" target="_blank" href="https://github.com/ImageMagick/ImageMagick6/discussions">Community</a>
+          </li>
+        </ul>
+        <ul class="navbar-nav ms-auto align-items-md-center mt-2 mt-md-0">
+          <li class="nav-item ms-md-3">
+            <form class="d-flex" action="https://legacy.imagemagick.org/script/security-policy.php/">
+              <input class="form-control form-control-sm me-2" type="search" name="q" placeholder="Search site..." aria-label="Search">
+              <button class="btn btn-sm btn-outline-warning" type="submit" name="sa">Search</button>
+            </form>
+          </li>
+          <li class="nav-item dropdown ms-md-3 mt-2 mt-md-0">
+            <a class="nav-link dropdown-toggle" href="#" id="themeDropdown" role="button" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Select color theme">
+              <span id="currentThemeIcon">🌓</span>
+            </a>
+            <ul class="dropdown-menu dropdown-menu-end" aria-labelledby="themeDropdown">
+              <li><button class="dropdown-item" type="button" onclick="setTheme('light')">☀️ Light</button></li>
+              <li><button class="dropdown-item" type="button" onclick="setTheme('dark')">🌙 Dark</button></li>
+              <li><button class="dropdown-item" type="button" onclick="setTheme('auto')">🌓 Auto</button></li>
+            </ul>
+          </li>
+        </ul>
+      </div>
     </div>
-  </div>
   </nav>
 
-<div class="col-lg-8 mx-auto text-body-secondary" style="padding-top: 110px;">
-  <header class="d-flex align-items-center pb-3 mb-5 border-bottom">
-    <div class="mt-3 ms-3">
-      <a href="../../index-2.html" class="text-decoration-none">
-        <h1 class="fs-2 mb-1 display-5">Security Policy</h1>
-      </a>
-      <h2 class="fs-5 text-muted h4">ImageMagick: Legacy</h2>
-    </div>
-  </header>
+  <div class="col-11 col-lg-10 col-xxl-8 mx-auto text-body" style="padding-top: 120px;">
+    <header class="d-flex align-items-center pb-3 mb-4 border-bottom">
+      <div class="mt-2">
+        <a href="../../index-2.html" class="text-decoration-none text-body">
+          <h1 class="fs-2 fw-semibold mb-1">Security Policy</h1>
+        </a>
+        <p class="fs-6 text-body-secondary mb-0">ImageMagick: Legacy</p>
+      </div>
+    </header>
 
-  <main role="main" class="container">
-    <div class="row g-4">
-      <div class="col-lg-9 col-12">
+    <main role="main" class="container-fluid px-0">
+      <div class="row g-4 g-lg-5">
+        <div class="col-lg-8 col-12">
 <div>
-<p class="text-center"><a href="#policy">Security Policy </a> • <a href="#example">Example Security Policy</a> • <a href="#synchronize">Pixel Cache Synchronize Policy</a> • <a href="#zero-configuration">Zero Configuration Security Policy</a> • <a href="#other">Other Security Considerations</a></p>
+<p class="text-center"><a href="#policy">Security Policy </a> • <a href="#environment">Selecting the Right Security Policy for Your Environment</a> • <a href="#example">Example Security Policy</a> • <a href="#discussion">Security Policy Discussion</a> • <a href="#synchronize">Pixel Cache Synchronize Policy</a> • <a href="#zero-configuration">Zero Configuration Security Policy</a> • <a href="#other">Other Security Considerations</a></p>
 
 <div class="alert alert-success" role="alert">
   <h4 class="alert-heading">ImageMagick Security Policy</h4>
@@ -272,122 +348,160 @@
 
 <p>Here is an example security policy:</p>
 
-<pre class="overflow-auto p-3 mb-2 text-body-secondary bg-body-tertiary cli text-dark mx-4"><code>&lt;?xml version="1.0" encoding="UTF-8"?>
+    <div class="p-3 bg-body text-body font-mono small overflow-auto" style="max-height: 500px;">
+<pre class="mb-0"><code>&lt;?xml version="1.0" encoding="UTF-8"?>
 &lt;!DOCTYPE policymap [
-&lt;!ELEMENT policymap (policy)*>
-&lt;!ATTLIST policymap xmlns CDATA #FIXED "">
-&lt;!ELEMENT policy EMPTY>
-&lt;!ATTLIST policy xmlns CDATA #FIXED "">
-&lt;!ATTLIST policy domain NMTOKEN #REQUIRED>
-&lt;!ATTLIST policy name NMTOKEN #IMPLIED>
-&lt;!ATTLIST policy pattern CDATA #IMPLIED>
-&lt;!ATTLIST policy rights NMTOKEN #IMPLIED>
-&lt;!ATTLIST policy stealth NMTOKEN #IMPLIED>
-&lt;!ATTLIST policy value CDATA #IMPLIED>
+  &lt;!ELEMENT policymap (policy)*>
+  &lt;!ATTLIST policymap
+    xmlns CDATA #FIXED ""
+  >
+
+  &lt;!ELEMENT policy EMPTY>
+  &lt;!ATTLIST policy
+    xmlns   CDATA   #FIXED ""
+    domain  NMTOKEN #REQUIRED
+    name    NMTOKEN #IMPLIED
+    pattern CDATA   #IMPLIED
+    rights  NMTOKEN #IMPLIED
+    stealth NMTOKEN #IMPLIED
+    value   CDATA   #IMPLIED
+  >
 ]>
+
 &lt;!--
-  Creating a security policy that fits your specific local environment
-  before making use of ImageMagick is highly advised. You can find guidance on
-  setting up this policy at https://imagemagick.org/script/security-policy.php,
-  and it's important to verify your policy using the validation tool located
-  at https://imagemagick-secevaluator.doyensec.com/. We also strongly
-  recommend that all users validate their security assumptions by testing their   configurations after making any policy changes. This helps ensure that the 
-  intended restrictions are functioning as expected in their specific 
-  deployment environment.
+  ImageMagick Web-Safe Security Policy
 
+  This policy is intended for public-facing services that process untrusted
+  images. It reduces ImageMagick's attack surface while preserving support
+  for common raster image operations.
 
-  Web-safe ImageMagick security policy:
+  Security objectives:
 
-  This security protocol designed for web-safe usage focuses on situations
-  where ImageMagick is applied in publicly accessible contexts, like websites.
-  It deactivates the capability to read from or write to any image formats
-  other than web-safe formats like GIF, JPEG, and PNG. Additionally, this
-  policy prohibits the execution of image filters and indirect reads, thereby
-  thwarting potential security breaches. By implementing these limitations,
-  the web-safe policy fortifies the safeguarding of systems accessible to
-  the public, reducing the risk of exploiting ImageMagick's capabilities
-  for potential attacks.
+    * Limit CPU, memory, disk, and file resource consumption.
+    * Mitigate denial-of-service attacks through resource and runtime limits.
+    * Prevent access to sensitive local files and Linux virtual filesystems.
+    * Prevent indirect file reads via @filename expansion.
+    * Prevent use of stdin/stdout and file descriptor paths.
+    * Disable all delegates and loadable filters.
+    * Disable selected embedded scripting modules that provide scripting, vector
+      graphics processing, or URL access.
+
+  This policy does not restrict ImageMagick to a specific image format
+  allowlist. Additional coder or module restrictions may be added for
+  deployments requiring a stricter security posture.
+
+  References:
+
+    https://imagemagick.org/security-policy/
+    https://imagemagick-secevaluator.doyensec.com/
 -->
-&lt;policymap>
-  &lt;!-- Set maximum parallel threads. -->
-  &lt;policy domain="resource" name="thread" value="2"/>
-  &lt;!-- Set maximum time in seconds or neumonics, e.g. "2 minutes". When this
-       limit is exceeded, an exception is thrown and processing stops. -->
-  &lt;policy domain="resource" name="time" value="60"/>
-  &lt;!-- Set maximum number of open pixel cache files. When this limit is
-       exceeded, any subsequent pixels cached to disk are closed and reopened
-       on demand. -->
-  &lt;policy domain="resource" name="file" value="768"/>
-  &lt;!-- Set maximum amount of memory in bytes to allocate for the pixel cache
-       from the heap. When this limit is exceeded, the image pixels are cached
-       to memory-mapped disk. -->
-  &lt;policy domain="resource" name="memory" value="256MiB"/>
-  &lt;!-- Set maximum amount of memory map in bytes to allocate for the pixel
-       cache. When this limit is exceeded, the image pixels are cached to
-       disk. -->
-  &lt;policy domain="resource" name="map" value="512MiB"/>
-  &lt;!-- Set the maximum width * height of an image that can reside in the pixel
-       cache memory. Images that exceed the area limit are cached to disk. -->
-  &lt;policy domain="resource" name="area" value="16KP"/>
-  &lt;!-- Set maximum amount of disk space in bytes permitted for use by the pixel
-       cache. When this limit is exceeded, the pixel cache is not be created
-       and an exception is thrown. -->
-  &lt;policy domain="resource" name="disk" value="1GiB"/>
-  &lt;!-- Set the maximum length of an image sequence.  When this limit is
-       exceeded, an exception is thrown. -->
-  &lt;policy domain="resource" name="list-length" value="16"/>
-  &lt;!-- Set the maximum width of an image.  When this limit is exceeded, an
-       exception is thrown. -->
-  &lt;policy domain="resource" name="width" value="4KP"/>
-  &lt;!-- Set the maximum height of an image.  When this limit is exceeded, an
-       exception is thrown. -->
-  &lt;policy domain="resource" name="height" value="4KP"/>
-  &lt;!-- Periodically yield the CPU for at least the time specified in
-       milliseconds. -->
-  &lt;policy domain="resource" name="throttle" value="2"/>
-  &lt;!-- Do not create temporary files in the default shared directories, instead
-       specify a private area to store only ImageMagick temporary files. -->
-  &lt;!-- <policy domain="resource" name="temporary-path" value="/magick/tmp"/> -->
-  &lt;!-- Force memory initialization by memory mapping select memory
-       allocations. -->
-  &lt;policy domain="cache" name="memory-map" value="anonymous"/>
-  &lt;!-- Ensure all image data is fully flushed and synchronized to disk. -->
-  &lt;policy domain="cache" name="synchronize" value="true"/>
-  &lt;!-- Replace passphrase for secure distributed processing -->
-  &lt;!-- <policy domain="cache" name="shared-secret" value="secret-passphrase" stealth="true"/> -->
-  &lt;!-- Do not permit any external delegates to execute. -->
-  &lt;policy domain="delegate" rights="none" pattern="*"/>
-  &lt;!-- Do not permit any image filters to load. -->
-  &lt;policy domain="filter" rights="none" pattern="*"/>
-  &lt;!-- Don't read/write from/to stdin/stdout. -->
-  &lt;policy domain="path" rights="none" pattern="-"/>
-  &lt;policy domain="path" rights="none" pattern="[Ff][Dd]:*"/>
-  &lt;!-- Sensitive paths are not permitted. -->
-  &lt;policy domain="path" rights="none" pattern="/etc/*"/>
-  &lt;!-- Relative paths are not permitted. -->
-  &lt;policy domain="path" rights="none" pattern="*../*"/>
-  &lt;!-- Indirect reading is not permitted. -->
-  &lt;policy domain="path" rights="none" pattern="@*"/>
-  &lt;!-- Deny all image modules and specifically exempt reading or writing
-       web-safe image formats. -->
-  &lt;policy domain="module" rights="none" pattern="*" />
-  &lt;policy domain="module" rights="read | write" pattern="{GIF,JPEG,PNG,WEBP}" />
-  &lt;!-- This policy sets the number of times to replace content of certain
-       memory buffers and temporary files before they are freed or deleted. -->
-  &lt;policy domain="system" name="shred" value="1"/>
-  &lt;!-- Enable the initialization of buffers with zeros, resulting in a minor
-       performance penalty but with improved security. -->
-  &lt;policy domain="system" name="memory-map" value="anonymous"/>
-  &lt;!-- Set the maximum amount of memory in bytes that is permitted for
-       allocation requests. -->
-  &lt;policy domain="system" name="max-memory-request" value="256MiB"/>
-  &lt;!-- If the basename of path is a symbolic link, the open fails -->
-  &lt;policy domain="system" name="symlink" rights="none" pattern="follow"/>
-  &lt;!-- Blocks all SVG entity‑substitution attempts by denying the svg:substitute-entities define -->
-  &lt;policy domain="system" name="svg" rights="none" pattern="substitute-entities"/>
-&lt;/policymap> </code></pre>
 
-<p>To prevent one session from consuming all available memory when processing multiple sessions at the same time, large images are cached to disk with this policy. If an image exceeds the pixel cache disk limit, the program will exit. Additionally, a time limit has been set to prevent any processing tasks from running for too long. If an image has a width or height larger than 8192 pixels, or if an image sequence has more than 32 frames, processing will stop and an exception will be thrown.</p>
+&lt;policymap>
+
+  &lt;!-- ============================================================= -->
+  &lt;!-- Resource Limits                                                -->
+  &lt;!-- ============================================================= -->
+
+  &lt;!-- Limit ImageMagick to at most four worker threads. -->
+  &lt;policy domain="resource" name="thread" value="4"/>
+
+  &lt;!-- Abort operations that exceed 30 seconds of processing time. -->
+  &lt;policy domain="resource" name="time" value="30"/>
+
+  &lt;!-- Maximum number of simultaneously open pixel-cache files. -->
+  &lt;policy domain="resource" name="file" value="768"/>
+
+  &lt;!-- Maximum heap memory available to the pixel cache. -->
+  &lt;policy domain="resource" name="memory" value="512MiB"/>
+
+  &lt;!-- Maximum amount of memory-mapped pixel cache storage. -->
+  &lt;policy domain="resource" name="map" value="1024MiB"/>
+
+  &lt;!-- Images larger than 32 megapixels spill to disk-backed cache. -->
+  &lt;policy domain="resource" name="area" value="32MP"/>
+
+  &lt;!-- Limit total disk usage for pixel cache and temporary files. -->
+  &lt;policy domain="resource" name="disk" value="2GiB"/>
+
+  &lt;!-- Limit the number of images permitted in a sequence. -->
+  &lt;policy domain="resource" name="list-length" value="16"/>
+
+  &lt;!-- Reject images wider than approximately 8192 pixels. -->
+  &lt;policy domain="resource" name="width" value="8KP"/>
+
+  &lt;!-- Reject images taller than approximately 8192 pixels. -->
+  &lt;policy domain="resource" name="height" value="8KP"/>
+
+  &lt;!-- Prevent excessively large single memory allocation requests. -->
+  &lt;policy domain="system" name="max-memory-request" value="512MiB"/>
+
+  &lt;!-- Maximum size of a single image profile. -->
+  &lt;policy domain="system" name="max-profile-size" value="16MiB"/>
+  &lt;policy domain="system" name="max-profile-count" value="16"/>
+
+  &lt;!-- ============================================================= -->
+  &lt;!-- Path Restrictions                                              -->
+  &lt;!-- ============================================================= -->
+
+  &lt;!-- Disallow reading from or writing to stdin/stdout via "-". -->
+  &lt;policy domain="path" rights="none" pattern="-"/>
+
+  &lt;!-- Disable indirect file reads such as @filename. -->
+  &lt;policy domain="path" rights="none" pattern="@*"/>
+
+  &lt;!-- Prevent access to file descriptors (fd:). -->
+  &lt;policy domain="path" rights="none" pattern="[Ff][Dd\\]:*"/>
+
+  &lt;!-- Prevent access to operating system configuration files. -->
+  &lt;policy domain="path" rights="none" pattern="/etc/*"/>
+
+  &lt;!-- Prevent access to Linux process and runtime information. -->
+  &lt;policy domain="path" rights="none" pattern="/proc/*"/>
+
+  &lt;!-- Prevent access to Linux kernel and device information. -->
+  &lt;policy domain="path" rights="none" pattern="/sys/*"/>
+
+  &lt;!-- Disable pipe-based I/O. -->
+  &lt;policy domain="path" rights="none" pattern="|*"/>
+
+  &lt;!-- ============================================================= -->
+  &lt;!-- Feature Restrictions                                           -->
+  &lt;!-- ============================================================= -->
+
+  &lt;!-- Disable all external delegates (Ghostscript, ffmpeg, etc.). -->
+  &lt;policy domain="delegate" rights="none" pattern="*"/>
+
+  &lt;!-- Disable all loadable image filters. -->
+  &lt;policy domain="filter" rights="none" pattern="*"/>
+
+  &lt;!--
+    Restrict embedded scripting coders.
+
+    Certain modules are denied, whereas, read access is denied while write access remains permitted
+    for others.  This allows ImageMagick to generate these formats without accepting potentially
+    untrusted input through them.
+  -->
+  &lt;policy domain="module" rights="none" pattern="{MSL,URL,VIDEO}"/>
+  &lt;!--
+    Coder rules match the registered coder name, so format aliases are listed
+    explicitly (e.g. EPSF/EPI/EPSI for PS, EPDF/PDFA/POCKETMOD for PDF) in
+    addition to the canonical names.  Current releases also evaluate coder
+    rules against the canonical module, but the explicit list keeps older
+    releases protected when this profile is deployed.
+  -->
+  &lt;policy domain="coder" rights="write" pattern="{AI,EPDF,EPI,EPS,EPSF,EPSI,MSVG,MVG,PDF,PDFA,POCKETMOD,PS,RSVG,SPARSE-COLOR,SVG,SVGZ,TEXT,TXT,XPS}"/>
+
+  &lt;!-- Treat filenames with percent signs (%) as plain text rather than
+       formatting placeholders. -->
+  &lt;policy domain="system" name="filename:literal" value="true"/>
+&lt;/policymap>
+</code></pre>
+    </div>
+  </div>
+
+<p>To prevent one session from consuming all available memory when processing multiple sessions at the same time, large images are cached to disk with this policy. If an image exceeds the pixel cache disk limit, the program will exit. Additionally, a time limit has been set to prevent any processing tasks from running for too long. If an image has a width or height larger than 4096 pixels, or if an image sequence has more than 16 frames, processing will stop and an exception will be thrown.</p>
+
+<h2><a class="anchor" id="discussion"></a>Security Policy Discussion</h2>
 
 <p>Starting with ImageMagick 6.9.4-6, you can prevent the use of any external delegate or all external delegates (by setting the pattern to "*"). Prior to these releases, you can use the domain of <code>coder</code> and set rights to none and the glob pattern to HTTPS to prevent external delegate usage. Additionally, users are prevented from executing any image filters and from performing indirect reads. If you want to, for example, read text from a file (e.g. <code>caption:@myCaption.txt</code>), you'll need to disable this path policy.</p>
 
@@ -542,60 +656,99 @@ Path: [built-in]
 
 </div>
 
+        </div>
+        <aside class="col-lg-4 col-12 ps-lg-4 border-start-lg d-flex flex-column align-items-center align-items-lg-start">
+          <div class="text-center my-2 w-100">
+            <a href="../../image/wizard.png" rel="noopener noreferrer" target="_blank">
+              <img alt="ImageMagick Wizard" class="img-fluid img-thumbnail shadow-sm" height="351" loading="lazy" src="../../image/wizard.jpg" width="264">
+            </a>
+            <p class="mt-3 mb-0">
+              <iframe src="https://github.com/sponsors/ImageMagick/button" title="Sponsor ImageMagick" height="35" width="107" style="border:0 !important; width:107px !important; height:35px !important;"></iframe>
+            </p>
+          </div>
+          <!-- Banner Ad Container -->
+          <div class="text-center w-100 px-0 px-md-2 my-3" style="min-height: 280px;">
+            <ins class="adsbygoogle"
+                 style="display:block"
+                 data-ad-format="auto"
+                 data-ad-client="ca-pub-3129977114552745"
+                 data-full-width-responsive="true"
+                 data-ad-slot="1083537442"></ins>
+            <script>
+                 (adsbygoogle = window.adsbygoogle || []).push({});
+            </script>
+          </div>
+        </aside>
       </div>
-      <div class="col-lg-3 col-12 ps-lg-4 border-start d-flex flex-column align-items-center align-items-lg-start">
-        <div class="container text-center my-3">
-          <a href="../../image/wizard.png" rel="noopener noreferrer" target="_blank">
-            <img alt="ImageMagick Wizard" class="img-fluid img-thumbnail" height="351" loading="lazy" src="../../image/wizard.jpg" width="264">
+      <div class="mt-4">
+        <a aria-label="About ImageMagick" class="btn btn-outline-warning" href="../../index-2.html">About ImageMagick</a>
+      </div>
+    </main>
+
+    <footer class="text-center pt-4 pb-5 mt-5 text-body-secondary border-top">
+      <div class="container-fluid small">
+        <div class="mb-2">
+          <a class="link-secondary text-decoration-none" href="index.html">Security</a> •
+          <a class="link-secondary text-decoration-none" href="../news.php/index.html">News</a>
+          &nbsp;
+          <a href="#" aria-label="Back to top"><img class="d-inline align-text-bottom" id="wand" alt="And Now a Touch of Magick" width="16" height="16" src="../../image/wand.png"></a>
+          &nbsp;
+          <a class="link-secondary text-decoration-none" href="../links.php/index.html">Related</a> •
+          <a class="link-secondary text-decoration-none" href="../sitemap.php/index.html">Sitemap</a>
+        </div>
+        <div class="mb-3">
+          <a class="link-secondary text-decoration-none" href="../support.php/index.html">Sponsor</a> •
+          <a class="link-secondary text-decoration-none" href="../cite.php/index.html">Cite</a> •
+          <a class="link-secondary text-decoration-none" href="http://pgp.mit.edu/pks/lookup?op=get&amp;search=0x89AB63D48277377A">Public Key</a> •
+          <a class="link-secondary text-decoration-none" href="https://github.com/ImageMagick/ImageMagick6/discussions">Contact Us</a>
+        </div>
+        <div class="mb-2 d-flex justify-content-center align-items-center gap-3">
+          <a class="link-secondary" href="https://github.com/imagemagick/imagemagick" rel="noopener noreferrer" target="_blank" aria-label="GitHub">
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 499.36" width="18" height="18" role="img" focusable="false"><title>GitHub</title><path fill="currentColor" fill-rule="evenodd" d="M256 0C114.64 0 0 114.61 0 256c0 113.09 73.34 209 175.08 242.9 12.8 2.35 17.47-5.56 17.47-12.34 0-6.08-.22-22.18-.35-43.54-71.2 15.49-86.2-34.34-86.2-34.34-11.64-29.57-28.42-37.45-28.42-37.45-23.27-15.84 1.73-15.55 1.73-15.55 25.69 1.81 39.21 26.38 39.21 26.38 22.84 39.12 59.92 27.82 74.5 21.27 2.33-16.54 8.94-27.82 16.25-34.22-56.84-6.43-116.6-28.43-116.6-126.49 0-27.95 10-50.8 26.35-68.69-2.63-6.48-11.42-32.5 2.51-67.75 0 0 21.49-6.88 70.4 26.24a242.65 242.65 0 0 1 128.18 0c48.87-33.13 70.33-26.24 70.33-26.24 14 35.25 5.18 61.27 2.55 67.75 16.41 17.9 26.31 40.75 26.31 68.69 0 98.35-59.85 120-116.88 126.32 9.19 7.9 17.38 23.53 17.38 47.41 0 34.22-.31 61.83-.31 70.23 0 6.85 4.61 14.81 17.6 12.31C438.72 464.97 512 369.08 512 256.02 512 114.62 397.37 0 256 0z"/></svg>
           </a>
-          <p class="mt-2"><iframe src="https://github.com/sponsors/ImageMagick/button" title="Sponsor ImageMagick" height="35" width="107" style="border:0 !important; width:107px !important; height:35px !important;"></iframe></p>
+          <a class="link-secondary" href="https://twitter.com/imagemagick" rel="noopener noreferrer" target="_blank" aria-label="X (Twitter)">
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 300" width="16" height="16" role="img" focusable="false"><title>X (Twitter)</title><path fill="currentColor" d="M178.57 127.15 290.27 0h-26.46l-97.03 110.38L89.34 0H0l117.13 166.93L0 300.25h26.46l102.4-116.59 81.8 116.59h89.34M36.01 19.54H76.66l187.13 262.13h-40.66"/></svg>
+          </a>
         </div>
-        <div class="container text-center my-3">
-          <script async src="https://localhost/pagead/js/adsbygoogle.js?client=ca-pub-3129977114552745"
-               crossorigin="anonymous"></script>
-          <!-- Banner Ad -->
-          <ins class="adsbygoogle"
-               style="display:block"
-               data-ad-client="ca-pub-3129977114552745"
-               data-ad-slot="1083537442"
-               data-ad-format="auto"
-               data-full-width-responsive="true"></ins>
-          <script>
-               (adsbygoogle = window.adsbygoogle || []).push({});
-          </script>
-        </div>
+        <small>Copyright © 1999 ImageMagick Studio LLC</small>
       </div>
+    </footer>
+
+    <div class="d-none">
+      <div class="gcse-search"></div>
     </div>
-    <a aria-label="About ImageMagick" class="btn btn-outline-warning mt-3" href="../../index-2.html">About ImageMagick</a>
-  </main><!-- /.container -->
-  <footer class="text-center pt-5 my-5 text-body-secondary border-top">
-    <div class="container-fluid">
-      <a href="index.html">Security</a> •
-      <a href="../news.php/index.html">News</a>
-    &nbsp;
-      <a href="#"><img class="d-inline" id="wand" alt="And Now a Touch of Magick" width="16" height="16" src="../../image/wand.png"></a>
-    &nbsp;
-      <a href="../links.php/index.html">Related</a> •
-      <a href="../sitemap.php/index.html">Sitemap</a>
-   <br>
-     <a href="../support.php/index.html">Sponsor</a> •
-     <a href="../cite.php/index.html">Cite</a> •
-     <a href="http://pgp.mit.edu/pks/lookup?op=get&amp;search=0x89AB63D48277377A">Public Key</a> •
-     <a href="https://github.com/ImageMagick/ImageMagick6/discussions">Contact Us</a>
-   <br>
-     <a href="https://github.com/imagemagick/imagemagick" rel="noopener noreferrer" target="_blank" aria-label="GitHub"><svg xmlns="http://www.w3.org/2000/svg" class="navbar-nav-svg" viewBox="0 0 512 499.36" width="2%" height="2%" role="img" focusable="false"><title>GitHub</title><path fill="currentColor" fill-rule="evenodd" d="M256 0C114.64 0 0 114.61 0 256c0 113.09 73.34 209 175.08 242.9 12.8 2.35 17.47-5.56 17.47-12.34 0-6.08-.22-22.18-.35-43.54-71.2 15.49-86.2-34.34-86.2-34.34-11.64-29.57-28.42-37.45-28.42-37.45-23.27-15.84 1.73-15.55 1.73-15.55 25.69 1.81 39.21 26.38 39.21 26.38 22.84 39.12 59.92 27.82 74.5 21.27 2.33-16.54 8.94-27.82 16.25-34.22-56.84-6.43-116.6-28.43-116.6-126.49 0-27.95 10-50.8 26.35-68.69-2.63-6.48-11.42-32.5 2.51-67.75 0 0 21.49-6.88 70.4 26.24a242.65 242.65 0 0 1 128.18 0c48.87-33.13 70.33-26.24 70.33-26.24 14 35.25 5.18 61.27 2.55 67.75 16.41 17.9 26.31 40.75 26.31 68.69 0 98.35-59.85 120-116.88 126.32 9.19 7.9 17.38 23.53 17.38 47.41 0 34.22-.31 61.83-.31 70.23 0 6.85 4.61 14.81 17.6 12.31C438.72 464.97 512 369.08 512 256.02 512 114.62 397.37 0 256 0z"/></svg></a> •
-     <a href="https://twitter.com/imagemagick" rel="noopener noreferrer" target="_blank" aria-label="Twitter"><svg xmlns="http://www.w3.org/2000/svg" class="navbar-nav-svg" viewBox="0 0 300 300" width="2%" height="2%" role="img" focusable="false"><title>Twitter</title><path d="M178.57 127.15 290.27 0h-26.46l-97.03 110.38L89.34 0H0l117.13 166.93L0 300.25h26.46l102.4-116.59 81.8 116.59h89.34M36.01 19.54H76.66l187.13 262.13h-40.66"/></svg></a>
-    <br>
-    <small>Copyright © 1999 ImageMagick Studio LLC</small>
-    </div>
-  </footer>
-  <div style="visibility: hidden;">
-    <div class="gcse-search"></div>
   </div>
-</div>
+
+  <!-- Back to Top Button -->
+  <button type="button" id="backToTop" aria-label="Back to top" title="Back to top">
+    <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" fill="currentColor" viewBox="0 0 16 16" aria-hidden="true">
+      <path fill-rule="evenodd" d="M7.646 4.646a.5.5 0 0 1 .708 0l6 6a.5.5 0 0 1-.708.708L8 5.707l-5.646 5.647a.5.5 0 0 1-.708-.708z"/>
+    </svg>
+  </button>
 
   <!-- Javascript assets -->
   <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/js/bootstrap.bundle.min.js" integrity="sha384-FKyoEForCGlyvwx9Hj09JcYn3nv7wiPVlz7YYwJrWVcXK/BmnVDxM+D2scQbITxI" crossorigin="anonymous"></script>
-  </body>
+  <script>
+    (function () {
+      const backToTopBtn = document.getElementById('backToTop');
+      if (!backToTopBtn) return;
+
+      const toggleBackToTop = () => {
+        if (window.scrollY > 300) {
+          backToTopBtn.classList.add('show');
+        } else {
+          backToTopBtn.classList.remove('show');
+        }
+      };
+
+      window.addEventListener('scroll', toggleBackToTop, { passive: true });
+      toggleBackToTop();
+
+      backToTopBtn.addEventListener('click', () => {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      });
+    })();
+  </script>
+</body>
 
 </html>
