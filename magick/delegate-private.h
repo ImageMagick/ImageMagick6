@@ -89,7 +89,7 @@ static inline char *SanitizeDelegateString(const char *source)
   char
     *p;
 
-  static char
+  static const char
 #if defined(MAGICKCORE_WINDOWS_SUPPORT)
     allowlist[] =
       "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 "
@@ -116,10 +116,22 @@ static inline void FormatSanitizedDelegateOption(char *string,
   char
     *sanitized_option;
 
+  ssize_t
+    count;
+
   magick_unreferenced(non_windows_format);
+  if (length == 0)
+    return;
   sanitized_option=SanitizeDelegateString(option);
-  (void) FormatLocaleString(string,length,windows_format,sanitized_option);
+  count=FormatLocaleString(string,length,windows_format,sanitized_option);
   sanitized_option=DestroyString(sanitized_option);
+  /*
+    A truncated option may lose its closing quote and change how the shell
+    splits the rest of the command, so emit nothing rather than a fragment.
+    (C99 vsnprintf returns the full length, MSVC returns -1 on truncation.)
+  */
+  if ((count < 0) || ((size_t) count >= length))
+    *string='\0';
 }
 #else
 static inline void FormatSanitizedDelegateOption(char *string,
@@ -129,10 +141,22 @@ static inline void FormatSanitizedDelegateOption(char *string,
   char
     *sanitized_option;
 
+  ssize_t
+    count;
+
   magick_unreferenced(windows_format);
+  if (length == 0)
+    return;
   sanitized_option=SanitizeDelegateString(option);
-  (void) FormatLocaleString(string,length,non_windows_format,sanitized_option);
+  count=FormatLocaleString(string,length,non_windows_format,sanitized_option);
   sanitized_option=DestroyString(sanitized_option);
+  /*
+    A truncated option may lose its closing quote and change how the shell
+    splits the rest of the command, so emit nothing rather than a fragment.
+    (C99 vsnprintf returns the full length, MSVC returns -1 on truncation.)
+  */
+  if ((count < 0) || ((size_t) count >= length))
+    *string='\0';
 }
 #endif
 
