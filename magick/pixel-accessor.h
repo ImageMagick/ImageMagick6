@@ -144,7 +144,12 @@ static inline MagickRealType GetPixelLuminance(
   MagickRealType
     intensity;
 
-  if (image->colorspace != sRGBColorspace)
+  /*
+    sRGB and gray are gamma-encoded; decode them to linear light, matching
+    GetPixelIntensity() for the Rec709Luminance method.
+  */
+  if ((image->colorspace != sRGBColorspace) &&
+      (image->colorspace != GRAYColorspace))
     {
       intensity=(MagickRealType) (0.212656*pixel->red+0.715158*pixel->green+
         0.072186*pixel->blue);
@@ -173,6 +178,17 @@ static inline MagickBooleanType IsPixelAtDepth(const Quantum pixel,
 
   if (range == 0)
     return(MagickTrue);
+#if defined(MAGICKCORE_HDRI_SUPPORT)
+  /*
+    HDRI pixels may be NaN, negative or above QuantumRange.  Converting such
+    a value to the unsigned QuantumAny is undefined behaviour and yields
+    different answers on different CPUs (e.g. x86 wraps, ARM saturates), so
+    report it as not representable at this depth instead.
+  */
+  if ((IsNaN(pixel) != 0) || ((MagickRealType) pixel < 0.0) ||
+      ((MagickRealType) pixel > (MagickRealType) QuantumRange))
+    return(MagickFalse);
+#endif
 #if !defined(MAGICKCORE_HDRI_SUPPORT)
   quantum=(Quantum) (((MagickRealType) QuantumRange*((QuantumAny)
     (((MagickRealType) range*pixel)/QuantumRange+0.5)))/range+0.5);

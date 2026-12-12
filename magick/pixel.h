@@ -32,7 +32,7 @@ typedef enum
 {
   UndefinedInterpolatePixel,
   AverageInterpolatePixel,           /* Average 4 nearest neighbours */
-  BicubicInterpolatePixel,           /* Catmull-Rom interpolation */
+  BicubicInterpolatePixel,           /* deprecated: same as Catrom */
   BilinearInterpolatePixel,          /* Triangular filter interpolation */
   FilterInterpolatePixel,            /* Use resize filter - (very slow) */
   IntegerInterpolatePixel,           /* Integer (floor) interpolation */
@@ -166,6 +166,7 @@ typedef struct _CacheView
 extern MagickExport MagickBooleanType
   ExportImagePixels(const Image *,const ssize_t,const ssize_t,const size_t,
     const size_t,const char *,const StorageType,void *,ExceptionInfo *),
+  /* ImportImagePixels() reports errors in the image's own exception. */
   ImportImagePixels(Image *,const ssize_t,const ssize_t,const size_t,
     const size_t,const char *,const StorageType,const void *),
   InterpolateMagickPixelPacket(const Image *magick_restrict,const CacheView_ *,

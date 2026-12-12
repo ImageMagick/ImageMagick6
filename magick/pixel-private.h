@@ -109,9 +109,29 @@ static inline void SetPixelPacket(const Image *image,
   SetPixelOpacity(color,ClampToQuantum(pixel->opacity));
   if (index == (IndexPacket *) NULL)
     return;
-  if ((image->colorspace == CMYKColorspace) ||
-      (image->storage_class == PseudoClass))
-    SetPixelIndex(index,ClampToQuantum(pixel->index));
+  if (image->colorspace == CMYKColorspace)
+    {
+      SetPixelIndex(index,ClampToQuantum(pixel->index));
+      return;
+    }
+  if (image->storage_class == PseudoClass)
+    {
+      MagickRealType
+        value;
+
+      /*
+        A colormap index must be a whole number inside the colormap, or later
+        colormap lookups read out of bounds.
+      */
+      value=pixel->index;
+      if ((IsNaN(value) != 0) || (value < 0.0))
+        value=0.0;
+      value=floor(value+0.5);
+      if ((image->colors != 0) &&
+          (value > (MagickRealType) (image->colors-1)))
+        value=(MagickRealType) (image->colors-1);
+      SetPixelIndex(index,ClampToQuantum(value));
+    }
 }
 
 #if defined(__cplusplus) || defined(c_plusplus)
