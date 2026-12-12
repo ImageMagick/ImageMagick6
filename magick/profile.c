@@ -1571,9 +1571,10 @@ static void WriteTo8BimProfile(Image *image,const char *name,
       {
         size_t
           extent,
+          max_size,
           offset;
 
-        ssize_t
+        size_t
           extract_extent;
 
         StringInfo
@@ -1581,6 +1582,26 @@ static void WriteTo8BimProfile(Image *image,const char *name,
 
         extract_extent=0;
         extent=(datum+length)-(p+count);
+        if (profile != (StringInfo *) NULL)
+          {
+            /*
+              Enforce max-profile-size limit on the merged result here.
+            */
+            max_size=GetMaxProfileSize();
+            offset=(size_t) (p-datum);
+            extract_extent=profile->length;
+            if ((extract_extent & 0x01) != 0)
+              extract_extent++;
+            if ((extract_extent < profile->length) || ((offset+extent) > max_size) ||
+                (extract_extent > (max_size-(offset+extent))))
+              {
+                /*
+                  If too large do not merge.
+                */
+                profile=(const StringInfo *) NULL;
+                extract_extent=0;
+              }
+          }
         if (profile == (StringInfo *) NULL)
           {
             offset=(q-datum);
