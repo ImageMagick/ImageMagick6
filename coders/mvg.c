@@ -52,12 +52,18 @@
 #include "magick/magick.h"
 #include "magick/memory_.h"
 #include "magick/module.h"
+#include "magick/option.h"
 #include "magick/pixel-accessor.h"
 #include "magick/property.h"
 #include "magick/quantum-private.h"
 #include "magick/static.h"
 #include "magick/string_.h"
 
+/*
+  Define declarations.
+*/
+#define MVGMaxCanvasArea  67108864.0  /* 64 megapixels (8192x8192) */
+
 /*
   Forward declarations.
 */
@@ -125,6 +131,30 @@ static MagickBooleanType IsMVG(const unsigned char *magick,const size_t length)
 %    o exception: return any errors or warnings in this structure.
 %
 */
+
+static double GetMVGCanvasLimit(const ImageInfo *image_info)
+{
+  char
+    *sentinel;
+
+  const char
+    *option;
+
+  double
+    limit;
+
+  /*
+    Return the largest canvas area, in pixels.
+  */
+  option=GetImageOption(image_info,"mvg:max-canvas-area");
+  if (option == (const char *) NULL)
+    return(MVGMaxCanvasArea);
+  limit=InterpretSiPrefixValue(option,&sentinel);
+  if ((sentinel == option) || (IsNaN(limit-limit) != 0) || (limit < 1.0))
+    return(MVGMaxCanvasArea);
+  return(limit);
+}
+
 static Image *ReadMVGImage(const ImageInfo *image_info,ExceptionInfo *exception)
 {
 #define BoundingBox  "viewbox"
@@ -136,6 +166,7 @@ static Image *ReadMVGImage(const ImageInfo *image_info,ExceptionInfo *exception)
     *image;
 
   MagickBooleanType
+    canvas_from_file,
     status;
 
   /*
@@ -155,6 +186,7 @@ static Image *ReadMVGImage(const ImageInfo *image_info,ExceptionInfo *exception)
       image=DestroyImageList(image);
       return((Image *) NULL);
     }
+  canvas_from_file=MagickFalse;
   if ((image->columns == 0) || (image->rows == 0))
     {
       char
@@ -175,10 +207,21 @@ static Image *ReadMVGImage(const ImageInfo *image_info,ExceptionInfo *exception)
         for (p=primitive; (*p == ' ') || (*p == '\t'); p++) ;
         if (LocaleNCompare(BoundingBox,p,strlen(BoundingBox)) != 0)
           continue;
-        (void) sscanf(p,"viewbox %lf %lf %lf %lf",&bounds.x1,&bounds.y1,
-          &bounds.x2,&bounds.y2);
+        if (sscanf(p,"viewbox %lf %lf %lf %lf",&bounds.x1,&bounds.y1,
+              &bounds.x2,&bounds.y2) != 4)
+          continue;
+        if ((IsNaN(bounds.x1-bounds.x1) != 0) ||
+            (IsNaN(bounds.y1-bounds.y1) != 0) ||
+            (IsNaN(bounds.x2-bounds.x2) != 0) ||
+            (IsNaN(bounds.y2-bounds.y2) != 0))
+          continue;
+        if ((IsNaN((bounds.x2-bounds.x1)-(bounds.x2-bounds.x1)) != 0) ||
+            (IsNaN((bounds.y2-bounds.y1)-(bounds.y2-bounds.y1)) != 0) ||
+            ((bounds.x2-bounds.x1) < 1.0) || ((bounds.y2-bounds.y1) < 1.0))
+          continue;
         image->columns=CastDoubleToUnsigned(floor((bounds.x2-bounds.x1)+0.5));
         image->rows=CastDoubleToUnsigned(floor((bounds.y2-bounds.y1)+0.5));
+        canvas_from_file=MagickTrue;
         break;
       }
     }
@@ -191,8 +234,28 @@ static Image *ReadMVGImage(const ImageInfo *image_info,ExceptionInfo *exception)
     96.0;
   draw_info->affine.sy=image->y_resolution == 0.0 ? 1.0 : image->y_resolution/
     96.0;
+  if ((IsNaN(draw_info->affine.sx-draw_info->affine.sx) != 0) ||
+      (IsNaN(draw_info->affine.sy-draw_info->affine.sy) != 0) ||
+      (draw_info->affine.sx <= 0.0) || (draw_info->affine.sy <= 0.0))
+    {
+      draw_info=DestroyDrawInfo(draw_info);
+      ThrowReaderException(OptionError,"InvalidGeometry");
+    }
   image->columns=CastDoubleToUnsigned(draw_info->affine.sx*image->columns);
   image->rows=CastDoubleToUnsigned(draw_info->affine.sy*image->rows);
+  if ((image->columns == 0) || (image->rows == 0))
+    {
+      draw_info=DestroyDrawInfo(draw_info);
+      ThrowReaderException(OptionError,"MustSpecifyImageSize");
+    }
+  if (canvas_from_file != MagickFalse)
+    {
+      if (((double) image->columns*(double) image->rows) > GetMVGCanvasLimit(image_info))
+        {
+          draw_info=DestroyDrawInfo(draw_info);
+          ThrowReaderException(ResourceLimitError,"WidthOrHeightExceedsLimit");
+        }
+    }
   status=SetImageExtent(image,image->columns,image->rows);
   if (status == MagickFalse)
     {

@@ -103,6 +103,8 @@
 #define MaxVectorRecursionDepth  400
 #define MacroExpansionLimit  262144
 #define MaskExpansionCost  64  /* a mask/clip/pattern render is far costlier than a use */
+#define MaskExpansionArea  262144.0  /* pixels per MaskExpansionCost charge */
+#define MaxDrawCanvasArea  67108864.0  /* 64 megapixels: cap on MVG-sized buffers */
 #define ThrowPointExpectedException(image,token) \
 { \
   (void) ThrowMagickException(&(image)->exception,GetMagickModule(),DrawError, \
@@ -201,6 +203,8 @@ static Image
     const size_t,ExceptionInfo *);
 
 static MagickBooleanType
+  DrawPatternPath_(Image *,const DrawInfo *,const char *,Image **,
+    const size_t),
   DrawStrokePolygon(Image *,const DrawInfo *,const PrimitiveInfo *),
   RenderMVGContent(Image *,const DrawInfo *,const size_t),
   TraceArc(MVGInfo *,const PointInfo,const PointInfo,const PointInfo),
@@ -1589,25 +1593,40 @@ MagickExport MagickBooleanType DrawClipPath(Image *image,
 %
 */
 static MagickBooleanType ChargeRenderExpansion(const DrawInfo *draw_info,
-  const char *id,ExceptionInfo *exception)
+  const char *id,const double area,ExceptionInfo *exception)
 {
+  double
+    units;
+
   size_t
+    cost,
     *expansion;
 
   /*
-    Bound the total number of nested mask, clip-path and pattern renders.
+    Bound the total work of nested mask, clip-path and pattern renders.  Each
+    one allocates and fills a buffer of `area' pixels, so charge in
+    proportion to that area: a flat charge lets a large canvas multiply a
+    few hundred bytes of MVG into billions of pixel writes.
   */
   expansion=draw_info->macro_expansion;
   if (expansion == (size_t *) NULL)
     return(MagickTrue);
-  if (*expansion >= (MacroExpansionLimit-MaskExpansionCost))
+  if ((IsNaN(area-area) != 0) || (area < 0.0))
+    units=(double) MacroExpansionLimit;
+  else
+    units=MagickMax(ceil(area/MaskExpansionArea),1.0);
+  if (units > (double) (MacroExpansionLimit/MaskExpansionCost))
+    units=(double) (MacroExpansionLimit/MaskExpansionCost)+1.0;
+  cost=(size_t) units*MaskExpansionCost;
+  if ((cost > MacroExpansionLimit) ||
+      (*expansion > (MacroExpansionLimit-cost)))
     {
       (void) ThrowMagickException(exception,GetMagickModule(),DrawError,
         "VectorGraphicsExpandedTooMuch","`%s'",id != (const char *) NULL ?
         id : "");
       return(MagickFalse);
     }
-  *expansion+=MaskExpansionCost;
+  *expansion+=cost;
   return(MagickTrue);
 }
 
@@ -1635,7 +1654,8 @@ static Image *DrawClippingMask(Image *image,const DrawInfo *draw_info,
   assert(draw_info != (const DrawInfo *) NULL);
   if (IsEventLogging() != MagickFalse)
     (void) LogMagickEvent(TraceEvent,GetMagickModule(),"%s",image->filename);
-  if (ChargeRenderExpansion(draw_info,id,exception) == MagickFalse)
+  if (ChargeRenderExpansion(draw_info,id,(double) image->columns*(double)
+        image->rows,exception) == MagickFalse)
     return((Image *) NULL);
   clip_mask=AcquireImage((const ImageInfo *) NULL);
   status=SetImageExtent(clip_mask,image->columns,image->rows);
@@ -1732,7 +1752,8 @@ static Image *DrawCompositeMask(Image *image,const DrawInfo *draw_info,
   assert(draw_info != (const DrawInfo *) NULL);
   if (IsEventLogging() != MagickFalse)
     (void) LogMagickEvent(TraceEvent,GetMagickModule(),"%s",image->filename);
-  if (ChargeRenderExpansion(draw_info,id,exception) == MagickFalse)
+  if (ChargeRenderExpansion(draw_info,id,(double) image->columns*(double)
+        image->rows,exception) == MagickFalse)
     return((Image *) NULL);
   composite_mask=AcquireImage((const ImageInfo *) NULL);
   status=SetImageExtent(composite_mask,image->columns,image->rows);
@@ -3053,15 +3074,15 @@ static MagickBooleanType RenderMVGContent(Image *image,
             (void) FormatLocaleString(pattern,MaxTextExtent,"%s",token);
             if (GetImageArtifact(image,pattern) != (const char *) NULL)
               {
-                (void) DrawPatternPath(image,draw_info,token,
-                  &graphic_context[n]->fill_pattern);
+                (void) DrawPatternPath_(image,draw_info,token,
+                  &graphic_context[n]->fill_pattern,depth+1);
                 break;
               }
             mvg_class=(const char *) GetValueFromSplayTree(macros,token);
             if (mvg_class != (const char *) NULL)
               {
-                (void) DrawPatternPath(image,draw_info,mvg_class,
-                  &graphic_context[n]->fill_pattern);
+                (void) DrawPatternPath_(image,draw_info,mvg_class,
+                  &graphic_context[n]->fill_pattern,depth+1);
                 break;
               }
             status&=QueryColorDatabase(token,&graphic_context[n]->fill,
@@ -3805,15 +3826,15 @@ static MagickBooleanType RenderMVGContent(Image *image,
             (void) FormatLocaleString(pattern,MaxTextExtent,"%s",token);
             if (GetImageArtifact(image,pattern) != (const char *) NULL)
               {
-                (void) DrawPatternPath(image,draw_info,token,
-                  &graphic_context[n]->stroke_pattern);
+                (void) DrawPatternPath_(image,draw_info,token,
+                  &graphic_context[n]->stroke_pattern,depth+1);
                 break;
               }
             mvg_class=(const char *) GetValueFromSplayTree(macros,token);
             if (mvg_class != (const char *) NULL)
               {
-                (void) DrawPatternPath(image,draw_info,mvg_class,
-                  &graphic_context[n]->stroke_pattern);
+                (void) DrawPatternPath_(image,draw_info,mvg_class,
+                  &graphic_context[n]->stroke_pattern,depth+1);
                 break;
               }
             status&=QueryColorDatabase(token,&graphic_context[n]->stroke,
@@ -4729,8 +4750,9 @@ MagickExport MagickBooleanType DrawImage(Image *image,const DrawInfo *draw_info)
 %    o image: the image.
 %
 */
-MagickExport MagickBooleanType DrawPatternPath(Image *image,
-  const DrawInfo *draw_info,const char *name,Image **pattern)
+static MagickBooleanType DrawPatternPath_(Image *image,
+  const DrawInfo *draw_info,const char *name,Image **pattern,
+  const size_t depth)
 {
   char
     property[MaxTextExtent];
@@ -4739,6 +4761,10 @@ MagickExport MagickBooleanType DrawPatternPath(Image *image,
     *geometry,
     *path,
     *type;
+
+  double
+    area,
+    limit;
 
   DrawInfo
     *clone_info;
@@ -4757,9 +4783,13 @@ MagickExport MagickBooleanType DrawPatternPath(Image *image,
   assert(draw_info != (const DrawInfo *) NULL);
   if (IsEventLogging() != MagickFalse)
     (void) LogMagickEvent(TraceEvent,GetMagickModule(),"%s",image->filename);
-  if (ChargeRenderExpansion(draw_info,name,&image->exception) == MagickFalse)
-    return(MagickFalse);
   assert(name != (const char *) NULL);
+  if (depth >= MaxVectorRecursionDepth)
+    {
+      (void) ThrowMagickException(&image->exception,GetMagickModule(),DrawError,
+        "VectorGraphicsNestedTooDeeply","`%s'",name);
+      return(MagickFalse);
+    }
   (void) FormatLocaleString(property,MaxTextExtent,"%s",name);
   path=GetImageArtifact(image,property);
   if (path == (const char *) NULL)
@@ -4774,6 +4804,28 @@ MagickExport MagickBooleanType DrawPatternPath(Image *image,
   image_info->size=AcquireString(geometry);
   *pattern=AcquireImage(image_info);
   image_info=DestroyImageInfo(image_info);
+  if (*pattern == (Image *) NULL)
+    return(MagickFalse);
+  /*
+    The tile size comes straight from the MVG "push pattern" geometry; refuse
+    a tile larger than both the canvas and MaxDrawCanvasArea before filling
+    it, and charge its area against the shared render budget.
+  */
+  area=(double) (*pattern)->columns*(double) (*pattern)->rows;
+  limit=MagickMax((double) image->columns*(double) image->rows,
+    MaxDrawCanvasArea);
+  if (area > limit)
+    {
+      *pattern=DestroyImage(*pattern);
+      (void) ThrowMagickException(&image->exception,GetMagickModule(),
+        ResourceLimitError,"WidthOrHeightExceedsLimit","`%s'",name);
+      return(MagickFalse);
+    }
+  if (ChargeRenderExpansion(draw_info,name,area,&image->exception) == MagickFalse)
+    {
+      *pattern=DestroyImage(*pattern);
+      return(MagickFalse);
+    }
   (void) QueryColorDatabase("#00000000",&(*pattern)->background_color,
     &image->exception);
   (void) SetImageBackgroundColor(*pattern);
@@ -4793,11 +4845,17 @@ MagickExport MagickBooleanType DrawPatternPath(Image *image,
   (void) CloneString(&clone_info->primitive,path);
   if (clone_info->macro_expansion == (size_t *) NULL)
     clone_info->macro_expansion=(&expansion);
-  status=RenderMVGContent(*pattern,clone_info,0);
+  status=RenderMVGContent(*pattern,clone_info,depth+1);
   clone_info=DestroyDrawInfo(clone_info);
   if (draw_info->debug != MagickFalse)
     (void) LogMagickEvent(DrawEvent,GetMagickModule(),"end pattern-path");
   return(status);
+}
+
+MagickExport MagickBooleanType DrawPatternPath(Image *image,
+  const DrawInfo *draw_info,const char *name,Image **pattern)
+{
+  return(DrawPatternPath_(image,draw_info,name,pattern,0));
 }
 
 /*
@@ -5797,9 +5855,26 @@ MagickExport MagickBooleanType DrawPrimitive(Image *image,
           char
             geometry[MaxTextExtent];
 
+          double
+            resize_area;
+
           /*
-            Resize image.
+            Resize image.  The target size is taken from the MVG, so bound
+            it the same way as a pattern tile before allocating it.
           */
+          resize_area=fabs(primitive_info[1].point.x)*
+            fabs(primitive_info[1].point.y);
+          if ((IsNaN(resize_area-resize_area) != 0) || (resize_area >
+               MagickMax((double) image->columns*(double) image->rows,
+               MaxDrawCanvasArea)))
+            {
+              (void) ThrowMagickException(exception,GetMagickModule(),
+                ResourceLimitError,"WidthOrHeightExceedsLimit","`%s'",
+                primitive_info->text);
+              composite_image=DestroyImage(composite_image);
+              status=MagickFalse;
+              break;
+            }
           (void) FormatLocaleString(geometry,MaxTextExtent,"%gx%g!",
             primitive_info[1].point.x,primitive_info[1].point.y);
           composite_image->filter=image->filter;
