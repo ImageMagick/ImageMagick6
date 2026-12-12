@@ -101,7 +101,7 @@
   <policy domain="path" rights="none" pattern="-"/>
 
   <!-- Prevent access to file descriptors. -->
-  <policy domain="path" rights="none" pattern="[Ff][Dd\]:*"/>
+  <policy domain="path" rights="none" pattern="[Ff][Dd]:*"/>
 
   <!-- Prevent access to sensitive system directories. -->
   <policy domain="path" rights="none" pattern="/etc/*"/>
