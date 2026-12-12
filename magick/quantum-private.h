@@ -169,7 +169,7 @@ static inline float HalfToSinglePrecision(const unsigned short half)
         }
     }
   else
-    if (exponent == SignBitShift)
+    if (exponent == 0x1f)
       {
         value=(sign_bit << SignBitShift) | 0x7f800000;
         if (significand != 0)
@@ -341,10 +341,11 @@ static inline QuantumAny ScaleQuantumToAny(const Quantum quantum,
 #endif
   if (quantum >= (Quantum) QuantumRange)
     return(range);
-  value=(double) range*(double) quantum/(double) QuantumRange;
-#if defined(MAGICKCORE_HDRI_SUPPORT)
-  value+=0.5;
-#endif
+  /*
+    Round to nearest in every build (not only HDRI) so that a value scaled
+    with ScaleAnyToQuantum() survives the round trip back to the same code.
+  */
+  value=(double) range*(double) quantum/(double) QuantumRange+0.5;
   if (value >= (double) range)
     return(range);
   return((QuantumAny) value);
@@ -464,9 +465,9 @@ static inline unsigned int ScaleQuantumToLong(const Quantum quantum)
 #else
   if ((IsNaN(quantum) != 0) || (quantum <= 0.0f))
     return(0U);
-  if ((65537.0f*quantum) >= 4294967295.0f)
+  if ((65537.0*(double) quantum) >= 4294967295.0)
     return(4294967295U);
-  return((unsigned int) (65537.0f*quantum+0.5f));
+  return((unsigned int) (65537.0*(double) quantum+0.5));
 #endif
 }
 
@@ -599,6 +600,14 @@ static inline Quantum ScaleMapToQuantum(const MagickRealType value)
 
 static inline unsigned int ScaleQuantumToLong(const Quantum quantum)
 {
+  /*
+    Out-of-range floating point to unsigned conversion is undefined and gives
+    different results on x86, ARM, and PowerPC; clamp first.
+  */
+  if ((IsNaN(quantum) != 0) || (quantum <= 0.0))
+    return(0U);
+  if ((quantum/4294967297.0) >= 4294967295.0)
+    return(4294967295U);
   return((unsigned int) (quantum/4294967297.0+0.5));
 }
 
@@ -695,18 +704,9 @@ static inline unsigned short SinglePrecisionToHalf(const float value)
     }
   if (exponent > 30)
     {
-      float
-        alpha;
-
-      int
-        i;
-
       /*
-        Float overflow.
+        Float overflow: saturate to signed infinity.
       */
-      alpha=1.0e10;
-      for (i=0; i < 10; i++)
-        alpha*=alpha;
       return((unsigned short) (sign_bit | ExponentMask));
     }
   half=(unsigned short) (sign_bit | ((unsigned int) exponent << 10) |

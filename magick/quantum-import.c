@@ -123,35 +123,28 @@ static inline const unsigned char *PushDoublePixel(
   double *pixel)
 {
   double
-    *p;
+    value;
 
-  unsigned char
-    quantum[8];
+  MagickSizeType
+    bits;
 
+  ssize_t
+    i;
+
+  /*
+    Assemble the IEEE 754 bit pattern arithmetically and memcpy() it into a
+    double: correct on little- and big-endian hosts and free of the
+    alignment and strict-aliasing hazards of casting a byte array.
+  */
+  bits=0;
   if (quantum_info->endian == LSBEndian)
-    {
-      quantum[0]=(*pixels++);
-      quantum[1]=(*pixels++);
-      quantum[2]=(*pixels++);
-      quantum[3]=(*pixels++);
-      quantum[4]=(*pixels++);
-      quantum[5]=(*pixels++);
-      quantum[6]=(*pixels++);
-      quantum[7]=(*pixels++);
-    }
+    for (i=0; i < 8; i++)
+      bits|=((MagickSizeType) (*pixels++)) << (8*i);
   else
-    {
-      quantum[7]=(*pixels++);
-      quantum[6]=(*pixels++);
-      quantum[5]=(*pixels++);
-      quantum[4]=(*pixels++);
-      quantum[3]=(*pixels++);
-      quantum[2]=(*pixels++);
-      quantum[1]=(*pixels++);
-      quantum[0]=(*pixels++);
-    }
-  p=(double *) quantum;
-  *pixel=(*p);
+    for (i=7; i >= 0; i--)
+      bits|=((MagickSizeType) (*pixels++)) << (8*i);
+  (void) memcpy(&value,&bits,sizeof(value));
+  *pixel=value;
   *pixel-=quantum_info->minimum;
   *pixel*=quantum_info->scale;
   return(pixels);
@@ -163,14 +156,27 @@ static inline float ScaleFloatPixel(const QuantumInfo *quantum_info,
   double
     pixel;
 
-  pixel=(double) (*((float *) quantum));
+  float
+    value;
+
+  unsigned int
+    bits;
+
+  /*
+    quantum[] holds the value least significant byte first; rebuild it with
+    shifts so the result does not depend on host byte order or alignment.
+  */
+  bits=(unsigned int) quantum[0] | ((unsigned int) quantum[1] << 8) |
+    ((unsigned int) quantum[2] << 16) | ((unsigned int) quantum[3] << 24);
+  (void) memcpy(&value,&bits,sizeof(value));
+  pixel=(double) value;
   pixel-=quantum_info->minimum;
   pixel*=quantum_info->scale;
   if (pixel < (double) -FLT_MAX)
     return(-FLT_MAX);
   if (pixel > (double) FLT_MAX)
     return(FLT_MAX);
-  return(pixel);
+  return((float) pixel);
 }
 
 static inline const unsigned char *PushQuantumFloatPixel(
@@ -474,9 +480,9 @@ static void ImportBGRQuantum(QuantumInfo *quantum_info,
           for (x=0; x < (ssize_t) number_pixels; x++)
           {
             p=PushLongPixel(quantum_info->endian,p,&pixel);
-            SetPixelRed(q,ScaleAnyToQuantum((pixel >> 22) & 0x3ff,range));
+            SetPixelBlue(q,ScaleAnyToQuantum((pixel >> 22) & 0x3ff,range));
             SetPixelGreen(q,ScaleAnyToQuantum((pixel >> 12) & 0x3ff,range));
-            SetPixelBlue(q,ScaleAnyToQuantum((pixel >> 2) & 0x3ff,range));
+            SetPixelRed(q,ScaleAnyToQuantum((pixel >> 2) & 0x3ff,range));
             p+=(ptrdiff_t) quantum_info->pad;
             q++;
           }
@@ -524,7 +530,7 @@ static void ImportBGRQuantum(QuantumInfo *quantum_info,
               default:
               case 0:
               {
-                SetPixelRed(q,ScaleAnyToQuantum((QuantumAny) (pixel >> 4),
+                SetPixelBlue(q,ScaleAnyToQuantum((QuantumAny) (pixel >> 4),
                   range));
                 break;
               }
@@ -536,9 +542,10 @@ static void ImportBGRQuantum(QuantumInfo *quantum_info,
               }
               case 2:
               {
-                SetPixelBlue(q,ScaleAnyToQuantum((QuantumAny) (pixel >> 4),
+                SetPixelRed(q,ScaleAnyToQuantum((QuantumAny) (pixel >> 4),
                   range));
                 q++;
+                p+=(ptrdiff_t) quantum_info->pad;
                 break;
               }
             }
@@ -548,7 +555,7 @@ static void ImportBGRQuantum(QuantumInfo *quantum_info,
               default:
               case 0:
               {
-                SetPixelRed(q,ScaleAnyToQuantum((QuantumAny) (pixel >> 4),
+                SetPixelBlue(q,ScaleAnyToQuantum((QuantumAny) (pixel >> 4),
                   range));
                 break;
               }
@@ -560,13 +567,13 @@ static void ImportBGRQuantum(QuantumInfo *quantum_info,
               }
               case 2:
               {
-                SetPixelBlue(q,ScaleAnyToQuantum((QuantumAny) (pixel >> 4),
+                SetPixelRed(q,ScaleAnyToQuantum((QuantumAny) (pixel >> 4),
                   range));
                 q++;
+                p+=(ptrdiff_t) quantum_info->pad;
                 break;
               }
             }
-            p+=(ptrdiff_t) quantum_info->pad;
           }
           for (bit=0; bit < (ssize_t) (3*number_pixels % 2); bit++)
           {
@@ -576,7 +583,7 @@ static void ImportBGRQuantum(QuantumInfo *quantum_info,
               default:
               case 0:
               {
-                SetPixelRed(q,ScaleAnyToQuantum((QuantumAny) (pixel >> 4),
+                SetPixelBlue(q,ScaleAnyToQuantum((QuantumAny) (pixel >> 4),
                   range));
                 break;
               }
@@ -588,16 +595,14 @@ static void ImportBGRQuantum(QuantumInfo *quantum_info,
               }
               case 2:
               {
-                SetPixelBlue(q,ScaleAnyToQuantum((QuantumAny) (pixel >> 4),
+                SetPixelRed(q,ScaleAnyToQuantum((QuantumAny) (pixel >> 4),
                   range));
                 q++;
+                p+=(ptrdiff_t) quantum_info->pad;
                 break;
               }
             }
-            p+=(ptrdiff_t) quantum_info->pad;
           }
-          if (bit != 0)
-            p++;
           break;
         }
       if (quantum_info->quantum == 32U)
@@ -636,13 +641,13 @@ static void ImportBGRQuantum(QuantumInfo *quantum_info,
           for (x=0; x < (ssize_t) number_pixels; x++)
           {
             p=PushShortPixel(quantum_info->endian,p,&pixel);
-            SetPixelRed(q,ClampToQuantum((double) QuantumRange*(double)
+            SetPixelBlue(q,ClampToQuantum((double) QuantumRange*(double)
               HalfToSinglePrecision(pixel)));
             p=PushShortPixel(quantum_info->endian,p,&pixel);
             SetPixelGreen(q,ClampToQuantum((double) QuantumRange*(double)
               HalfToSinglePrecision(pixel)));
             p=PushShortPixel(quantum_info->endian,p,&pixel);
-            SetPixelBlue(q,ClampToQuantum((double) QuantumRange*(double)
+            SetPixelRed(q,ClampToQuantum((double) QuantumRange*(double)
               HalfToSinglePrecision(pixel)));
             p+=(ptrdiff_t) quantum_info->pad;
             q++;
@@ -672,11 +677,11 @@ static void ImportBGRQuantum(QuantumInfo *quantum_info,
           for (x=0; x < (ssize_t) number_pixels; x++)
           {
             p=PushQuantumFloatPixel(quantum_info,p,&pixel);
-            SetPixelRed(q,ClampToQuantum(pixel));
+            SetPixelBlue(q,ClampToQuantum(pixel));
             p=PushQuantumFloatPixel(quantum_info,p,&pixel);
             SetPixelGreen(q,ClampToQuantum(pixel));
             p=PushQuantumFloatPixel(quantum_info,p,&pixel);
-            SetPixelBlue(q,ClampToQuantum(pixel));
+            SetPixelRed(q,ClampToQuantum(pixel));
             p+=(ptrdiff_t) quantum_info->pad;
             q++;
           }
@@ -705,11 +710,11 @@ static void ImportBGRQuantum(QuantumInfo *quantum_info,
           for (x=0; x < (ssize_t) number_pixels; x++)
           {
             p=PushQuantumFloat24Pixel(quantum_info,p,&pixel);
-            SetPixelRed(q,ClampToQuantum(pixel));
+            SetPixelBlue(q,ClampToQuantum(pixel));
             p=PushQuantumFloat24Pixel(quantum_info,p,&pixel);
             SetPixelGreen(q,ClampToQuantum(pixel));
             p=PushQuantumFloat24Pixel(quantum_info,p,&pixel);
-            SetPixelBlue(q,ClampToQuantum(pixel));
+            SetPixelRed(q,ClampToQuantum(pixel));
             p+=(ptrdiff_t) quantum_info->pad;
             q++;
           }
@@ -727,11 +732,11 @@ static void ImportBGRQuantum(QuantumInfo *quantum_info,
           for (x=0; x < (ssize_t) number_pixels; x++)
           {
             p=PushDoublePixel(quantum_info,p,&pixel);
-            SetPixelRed(q,ClampToQuantum(pixel));
+            SetPixelBlue(q,ClampToQuantum(pixel));
             p=PushDoublePixel(quantum_info,p,&pixel);
             SetPixelGreen(q,ClampToQuantum(pixel));
             p=PushDoublePixel(quantum_info,p,&pixel);
-            SetPixelBlue(q,ClampToQuantum(pixel));
+            SetPixelRed(q,ClampToQuantum(pixel));
             p+=(ptrdiff_t) quantum_info->pad;
             q++;
           }
@@ -794,6 +799,7 @@ static void ImportBGRAQuantum(QuantumInfo *quantum_info,
     }
     case 10:
     {
+      range=GetQuantumRange(quantum_info->depth);
       pixel=0;
       if (quantum_info->pack == MagickFalse)
         {
@@ -817,28 +823,28 @@ static void ImportBGRAQuantum(QuantumInfo *quantum_info,
                 case 0:
                 {
                   p=PushLongPixel(quantum_info->endian,p,&pixel);
-                  quantum=(size_t) (ScaleShortToQuantum((unsigned short)
-                    (((pixel >> 22) & 0x3ff) << 6)));
+                  quantum=(size_t) ScaleAnyToQuantum((QuantumAny)
+                    ((pixel >> 22) & 0x3ff),range);
                   break;
                 }
                 case 1:
                 {
-                  quantum=(size_t) (ScaleShortToQuantum((unsigned short)
-                    (((pixel >> 12) & 0x3ff) << 6)));
+                  quantum=(size_t) ScaleAnyToQuantum((QuantumAny)
+                    ((pixel >> 12) & 0x3ff),range);
                   break;
                 }
                 case 2:
                 {
-                  quantum=(size_t) (ScaleShortToQuantum((unsigned short)
-                    (((pixel >> 2) & 0x3ff) << 6)));
+                  quantum=(size_t) ScaleAnyToQuantum((QuantumAny)
+                    ((pixel >> 2) & 0x3ff),range);
                   break;
                 }
               }
               switch (i)
               {
-                case 0: SetPixelRed(q,quantum); break;
+                case 0: SetPixelBlue(q,quantum); break;
                 case 1: SetPixelGreen(q,quantum); break;
-                case 2: SetPixelBlue(q,quantum); break;
+                case 2: SetPixelRed(q,quantum); break;
                 case 3: SetPixelAlpha(q,quantum); break;
               }
               n++;
@@ -848,16 +854,32 @@ static void ImportBGRAQuantum(QuantumInfo *quantum_info,
           }
           break;
         }
+      if (quantum_info->quantum == 32U)
+        {
+          for (x=0; x < (ssize_t) number_pixels; x++)
+          {
+            p=PushQuantumLongPixel(quantum_info,p,&pixel);
+            SetPixelBlue(q,ScaleAnyToQuantum(pixel,range));
+            p=PushQuantumLongPixel(quantum_info,p,&pixel);
+            SetPixelGreen(q,ScaleAnyToQuantum(pixel,range));
+            p=PushQuantumLongPixel(quantum_info,p,&pixel);
+            SetPixelRed(q,ScaleAnyToQuantum(pixel,range));
+            p=PushQuantumLongPixel(quantum_info,p,&pixel);
+            SetPixelAlpha(q,ScaleAnyToQuantum(pixel,range));
+            q++;
+          }
+          break;
+        }
       for (x=0; x < (ssize_t) number_pixels; x++)
       {
         p=PushQuantumPixel(quantum_info,p,&pixel);
-        SetPixelRed(q,ScaleShortToQuantum((unsigned short) (pixel << 6)));
+        SetPixelBlue(q,ScaleAnyToQuantum(pixel,range));
         p=PushQuantumPixel(quantum_info,p,&pixel);
-        SetPixelGreen(q,ScaleShortToQuantum((unsigned short) (pixel << 6)));
+        SetPixelGreen(q,ScaleAnyToQuantum(pixel,range));
         p=PushQuantumPixel(quantum_info,p,&pixel);
-        SetPixelBlue(q,ScaleShortToQuantum((unsigned short) (pixel << 6)));
+        SetPixelRed(q,ScaleAnyToQuantum(pixel,range));
         p=PushQuantumPixel(quantum_info,p,&pixel);
-        SetPixelAlpha(q,ScaleShortToQuantum((unsigned short) (pixel << 6)));
+        SetPixelAlpha(q,ScaleAnyToQuantum(pixel,range));
         q++;
       }
       break;
@@ -872,13 +894,13 @@ static void ImportBGRAQuantum(QuantumInfo *quantum_info,
           for (x=0; x < (ssize_t) number_pixels; x++)
           {
             p=PushShortPixel(quantum_info->endian,p,&pixel);
-            SetPixelRed(q,ClampToQuantum((double) QuantumRange*(double)
+            SetPixelBlue(q,ClampToQuantum((double) QuantumRange*(double)
               HalfToSinglePrecision(pixel)));
             p=PushShortPixel(quantum_info->endian,p,&pixel);
             SetPixelGreen(q,ClampToQuantum((double) QuantumRange*(double)
               HalfToSinglePrecision(pixel)));
             p=PushShortPixel(quantum_info->endian,p,&pixel);
-            SetPixelBlue(q,ClampToQuantum((double) QuantumRange*(double)
+            SetPixelRed(q,ClampToQuantum((double) QuantumRange*(double)
               HalfToSinglePrecision(pixel)));
             p=PushShortPixel(quantum_info->endian,p,&pixel);
             SetPixelAlpha(q,ClampToQuantum((double) QuantumRange*(double)
@@ -913,11 +935,11 @@ static void ImportBGRAQuantum(QuantumInfo *quantum_info,
           for (x=0; x < (ssize_t) number_pixels; x++)
           {
             p=PushQuantumFloatPixel(quantum_info,p,&pixel);
-            SetPixelRed(q,ClampToQuantum(pixel));
+            SetPixelBlue(q,ClampToQuantum(pixel));
             p=PushQuantumFloatPixel(quantum_info,p,&pixel);
             SetPixelGreen(q,ClampToQuantum(pixel));
             p=PushQuantumFloatPixel(quantum_info,p,&pixel);
-            SetPixelBlue(q,ClampToQuantum(pixel));
+            SetPixelRed(q,ClampToQuantum(pixel));
             p=PushQuantumFloatPixel(quantum_info,p,&pixel);
             SetPixelAlpha(q,ClampToQuantum(pixel));
             p+=(ptrdiff_t) quantum_info->pad;
@@ -950,11 +972,11 @@ static void ImportBGRAQuantum(QuantumInfo *quantum_info,
           for (x=0; x < (ssize_t) number_pixels; x++)
           {
             p=PushQuantumFloat24Pixel(quantum_info,p,&pixel);
-            SetPixelRed(q,ClampToQuantum(pixel));
+            SetPixelBlue(q,ClampToQuantum(pixel));
             p=PushQuantumFloat24Pixel(quantum_info,p,&pixel);
             SetPixelGreen(q,ClampToQuantum(pixel));
             p=PushQuantumFloat24Pixel(quantum_info,p,&pixel);
-            SetPixelBlue(q,ClampToQuantum(pixel));
+            SetPixelRed(q,ClampToQuantum(pixel));
             p=PushQuantumFloat24Pixel(quantum_info,p,&pixel);
             SetPixelAlpha(q,ClampToQuantum(pixel));
             p+=(ptrdiff_t) quantum_info->pad;
@@ -974,11 +996,11 @@ static void ImportBGRAQuantum(QuantumInfo *quantum_info,
           for (x=0; x < (ssize_t) number_pixels; x++)
           {
             p=PushDoublePixel(quantum_info,p,&pixel);
-            SetPixelRed(q,ClampToQuantum(pixel));
+            SetPixelBlue(q,ClampToQuantum(pixel));
             p=PushDoublePixel(quantum_info,p,&pixel);
             SetPixelGreen(q,ClampToQuantum(pixel));
             p=PushDoublePixel(quantum_info,p,&pixel);
-            SetPixelBlue(q,ClampToQuantum(pixel));
+            SetPixelRed(q,ClampToQuantum(pixel));
             p=PushDoublePixel(quantum_info,p,&pixel);
             SetPixelAlpha(q,ClampToQuantum(pixel));
             p+=(ptrdiff_t) quantum_info->pad;
@@ -1045,6 +1067,7 @@ static void ImportBGROQuantum(QuantumInfo *quantum_info,
     }
     case 10:
     {
+      range=GetQuantumRange(quantum_info->depth);
       pixel=0;
       if (quantum_info->pack == MagickFalse)
         {
@@ -1068,28 +1091,28 @@ static void ImportBGROQuantum(QuantumInfo *quantum_info,
                 case 0:
                 {
                   p=PushLongPixel(quantum_info->endian,p,&pixel);
-                  quantum=(size_t) (ScaleShortToQuantum((unsigned short)
-                    (((pixel >> 22) & 0x3ff) << 6)));
+                  quantum=(size_t) ScaleAnyToQuantum((QuantumAny)
+                    ((pixel >> 22) & 0x3ff),range);
                   break;
                 }
                 case 1:
                 {
-                  quantum=(size_t) (ScaleShortToQuantum((unsigned short)
-                    (((pixel >> 12) & 0x3ff) << 6)));
+                  quantum=(size_t) ScaleAnyToQuantum((QuantumAny)
+                    ((pixel >> 12) & 0x3ff),range);
                   break;
                 }
                 case 2:
                 {
-                  quantum=(size_t) (ScaleShortToQuantum((unsigned short)
-                    (((pixel >> 2) & 0x3ff) << 6)));
+                  quantum=(size_t) ScaleAnyToQuantum((QuantumAny)
+                    ((pixel >> 2) & 0x3ff),range);
                   break;
                 }
               }
               switch (i)
               {
-                case 0: SetPixelRed(q,quantum); break;
+                case 0: SetPixelBlue(q,quantum); break;
                 case 1: SetPixelGreen(q,quantum); break;
-                case 2: SetPixelBlue(q,quantum); break;
+                case 2: SetPixelRed(q,quantum); break;
                 case 3: SetPixelOpacity(q,quantum); break;
               }
               n++;
@@ -1099,16 +1122,32 @@ static void ImportBGROQuantum(QuantumInfo *quantum_info,
           }
           break;
         }
+      if (quantum_info->quantum == 32U)
+        {
+          for (x=0; x < (ssize_t) number_pixels; x++)
+          {
+            p=PushQuantumLongPixel(quantum_info,p,&pixel);
+            SetPixelBlue(q,ScaleAnyToQuantum(pixel,range));
+            p=PushQuantumLongPixel(quantum_info,p,&pixel);
+            SetPixelGreen(q,ScaleAnyToQuantum(pixel,range));
+            p=PushQuantumLongPixel(quantum_info,p,&pixel);
+            SetPixelRed(q,ScaleAnyToQuantum(pixel,range));
+            p=PushQuantumLongPixel(quantum_info,p,&pixel);
+            SetPixelOpacity(q,ScaleAnyToQuantum(pixel,range));
+            q++;
+          }
+          break;
+        }
       for (x=0; x < (ssize_t) number_pixels; x++)
       {
         p=PushQuantumPixel(quantum_info,p,&pixel);
-        SetPixelRed(q,ScaleShortToQuantum((unsigned short) (pixel << 6)));
+        SetPixelBlue(q,ScaleAnyToQuantum(pixel,range));
         p=PushQuantumPixel(quantum_info,p,&pixel);
-        SetPixelGreen(q,ScaleShortToQuantum((unsigned short) (pixel << 6)));
+        SetPixelGreen(q,ScaleAnyToQuantum(pixel,range));
         p=PushQuantumPixel(quantum_info,p,&pixel);
-        SetPixelBlue(q,ScaleShortToQuantum((unsigned short) (pixel << 6)));
+        SetPixelRed(q,ScaleAnyToQuantum(pixel,range));
         p=PushQuantumPixel(quantum_info,p,&pixel);
-        SetPixelOpacity(q,ScaleShortToQuantum((unsigned short) (pixel << 6)));
+        SetPixelOpacity(q,ScaleAnyToQuantum(pixel,range));
         q++;
       }
       break;
@@ -1123,13 +1162,13 @@ static void ImportBGROQuantum(QuantumInfo *quantum_info,
           for (x=0; x < (ssize_t) number_pixels; x++)
           {
             p=PushShortPixel(quantum_info->endian,p,&pixel);
-            SetPixelRed(q,ClampToQuantum((double) QuantumRange*(double)
+            SetPixelBlue(q,ClampToQuantum((double) QuantumRange*(double)
               HalfToSinglePrecision(pixel)));
             p=PushShortPixel(quantum_info->endian,p,&pixel);
             SetPixelGreen(q,ClampToQuantum((double) QuantumRange*(double)
               HalfToSinglePrecision(pixel)));
             p=PushShortPixel(quantum_info->endian,p,&pixel);
-            SetPixelBlue(q,ClampToQuantum((double) QuantumRange*(double)
+            SetPixelRed(q,ClampToQuantum((double) QuantumRange*(double)
               HalfToSinglePrecision(pixel)));
             p=PushShortPixel(quantum_info->endian,p,&pixel);
             SetPixelOpacity(q,ClampToQuantum((double) QuantumRange*(double)
@@ -1164,11 +1203,11 @@ static void ImportBGROQuantum(QuantumInfo *quantum_info,
           for (x=0; x < (ssize_t) number_pixels; x++)
           {
             p=PushQuantumFloatPixel(quantum_info,p,&pixel);
-            SetPixelRed(q,ClampToQuantum(pixel));
+            SetPixelBlue(q,ClampToQuantum(pixel));
             p=PushQuantumFloatPixel(quantum_info,p,&pixel);
             SetPixelGreen(q,ClampToQuantum(pixel));
             p=PushQuantumFloatPixel(quantum_info,p,&pixel);
-            SetPixelBlue(q,ClampToQuantum(pixel));
+            SetPixelRed(q,ClampToQuantum(pixel));
             p=PushQuantumFloatPixel(quantum_info,p,&pixel);
             SetPixelOpacity(q,ClampToQuantum(pixel));
             p+=(ptrdiff_t) quantum_info->pad;
@@ -1201,11 +1240,11 @@ static void ImportBGROQuantum(QuantumInfo *quantum_info,
           for (x=0; x < (ssize_t) number_pixels; x++)
           {
             p=PushQuantumFloat24Pixel(quantum_info,p,&pixel);
-            SetPixelRed(q,ClampToQuantum(pixel));
+            SetPixelBlue(q,ClampToQuantum(pixel));
             p=PushQuantumFloat24Pixel(quantum_info,p,&pixel);
             SetPixelGreen(q,ClampToQuantum(pixel));
             p=PushQuantumFloat24Pixel(quantum_info,p,&pixel);
-            SetPixelBlue(q,ClampToQuantum(pixel));
+            SetPixelRed(q,ClampToQuantum(pixel));
             p=PushQuantumFloat24Pixel(quantum_info,p,&pixel);
             SetPixelOpacity(q,ClampToQuantum(pixel));
             p+=(ptrdiff_t) quantum_info->pad;
@@ -1225,11 +1264,11 @@ static void ImportBGROQuantum(QuantumInfo *quantum_info,
           for (x=0; x < (ssize_t) number_pixels; x++)
           {
             p=PushDoublePixel(quantum_info,p,&pixel);
-            SetPixelRed(q,ClampToQuantum(pixel));
+            SetPixelBlue(q,ClampToQuantum(pixel));
             p=PushDoublePixel(quantum_info,p,&pixel);
             SetPixelGreen(q,ClampToQuantum(pixel));
             p=PushDoublePixel(quantum_info,p,&pixel);
-            SetPixelBlue(q,ClampToQuantum(pixel));
+            SetPixelRed(q,ClampToQuantum(pixel));
             p=PushDoublePixel(quantum_info,p,&pixel);
             SetPixelOpacity(q,ClampToQuantum(pixel));
             p+=(ptrdiff_t) quantum_info->pad;
@@ -1529,92 +1568,74 @@ static void ImportCbYCrYQuantum(const Image *image,QuantumInfo *quantum_info,
   const MagickSizeType number_pixels,const unsigned char *magick_restrict p,
   PixelPacket *magick_restrict q)
 {
+  Quantum
+    cbycry[4];
+
+  QuantumAny
+    range;
+
   ssize_t
+    i,
+    n,
     x;
 
   unsigned int
     pixel;
 
-  switch (quantum_info->depth)
+  /*
+    4:2:2 order is Cb Y0 Cr Y1 for each pixel pair; store Y in red, Cb in
+    green, and Cr in blue.  Each pass of the loop consumes exactly one pair
+    (the original advanced four pixels per pass yet filled only two), and an
+    odd trailing pixel takes the first Y of its pair.
+  */
+  (void) image;
+  range=GetQuantumRange(quantum_info->depth);
+  n=0;
+  pixel=0U;
+  for (x=0; x < (ssize_t) number_pixels; x+=2)
   {
-    case 10:
-    {
-      Quantum
-        cbcr[4];
-
-      pixel=0;
-      if (quantum_info->pack == MagickFalse)
-        {
-          ssize_t
-            i;
-
-          size_t
-            quantum;
-
-          ssize_t
-            n;
-
-          n=0;
-          quantum=0;
-          for (x=0; x < ((ssize_t) number_pixels-3); x+=4)
-          {
-            for (i=0; i < 4; i++)
-            {
-              switch (n % 3)
-              {
-                case 0:
-                {
-                  p=PushLongPixel(quantum_info->endian,p,&pixel);
-                  quantum=(size_t) (ScaleShortToQuantum((unsigned short)
-                    (((pixel >> 22) & 0x3ff) << 6)));
-                  break;
-                }
-                case 1:
-                {
-                  quantum=(size_t) (ScaleShortToQuantum((unsigned short)
-                    (((pixel >> 12) & 0x3ff) << 6)));
-                  break;
-                }
-                case 2:
-                {
-                  quantum=(size_t) (ScaleShortToQuantum((unsigned short)
-                    (((pixel >> 2) & 0x3ff) << 6)));
-                  break;
-                }
-              }
-              cbcr[i]=(Quantum) (quantum);
-              n++;
-            }
-            p+=(ptrdiff_t) quantum_info->pad;
-            SetPixelRed(q,cbcr[1]);
-            SetPixelGreen(q,cbcr[0]);
-            SetPixelBlue(q,cbcr[2]);
-            q++;
-            SetPixelRed(q,cbcr[3]);
-            SetPixelGreen(q,cbcr[0]);
-            SetPixelBlue(q,cbcr[2]);
-            q++;
-          }
-          break;
-        }
-      magick_fallthrough;
-    }
-    default:
-    {
-      QuantumAny
-        range;
-
-      range=GetQuantumRange(image->depth);
-      for (x=0; x < (ssize_t) number_pixels; x++)
+    if ((quantum_info->depth == 10) && (quantum_info->pack == MagickFalse))
       {
-        p=PushQuantumPixel(quantum_info,p,&pixel);
-        SetPixelRed(q,ScaleAnyToQuantum(pixel,range));
-        p=PushQuantumPixel(quantum_info,p,&pixel);
-        SetPixelGreen(q,ScaleAnyToQuantum(pixel,range));
+        for (i=0; i < 4; i++)
+        {
+          QuantumAny
+            sample;
+
+          switch (n % 3)
+          {
+            case 0:
+            {
+              p=PushLongPixel(quantum_info->endian,p,&pixel);
+              sample=(QuantumAny) ((pixel >> 22) & 0x3ff);
+              break;
+            }
+            case 1: sample=(QuantumAny) ((pixel >> 12) & 0x3ff); break;
+            default: sample=(QuantumAny) ((pixel >> 2) & 0x3ff); break;
+          }
+          cbycry[i]=ScaleAnyToQuantum(sample,range);
+          n++;
+        }
+      }
+    else
+      {
+        for (i=0; i < 4; i++)
+        {
+          p=PushQuantumPixel(quantum_info,p,&pixel);
+          cbycry[i]=ScaleAnyToQuantum((QuantumAny) pixel,range);
+        }
+        p+=(ptrdiff_t) quantum_info->pad;
+      }
+    SetPixelRed(q,cbycry[1]);
+    SetPixelGreen(q,cbycry[0]);
+    SetPixelBlue(q,cbycry[2]);
+    q++;
+    if ((x+1) < (ssize_t) number_pixels)
+      {
+        SetPixelRed(q,cbycry[3]);
+        SetPixelGreen(q,cbycry[0]);
+        SetPixelBlue(q,cbycry[2]);
         q++;
       }
-      break;
-    }
   }
 }
 
@@ -2355,20 +2376,25 @@ static void ImportGrayQuantum(const Image *image,QuantumInfo *quantum_info,
                 p+=(ptrdiff_t) quantum_info->pad;
                 q++;
               }
-              if (x++ < ((ssize_t) number_pixels-1))
+              if (x < (ssize_t) number_pixels)
                 {
+                  /*
+                    One or two trailing pixels share a final word (the
+                    original skipped a lone trailing pixel).
+                  */
                   p=PushLongPixel(quantum_info->endian,p,&pixel);
                   SetPixelRed(q,ScaleAnyToQuantum((pixel >> 22) & 0x3ff,range));
                   SetPixelGreen(q,GetPixelRed(q));
                   SetPixelBlue(q,GetPixelRed(q));
                   q++;
-                }
-              if (x++ < (ssize_t) number_pixels)
-                {
-                  SetPixelRed(q,ScaleAnyToQuantum((pixel >> 12) & 0x3ff,range));
-                  SetPixelGreen(q,GetPixelRed(q));
-                  SetPixelBlue(q,GetPixelRed(q));
-                  q++;
+                  if ((x+1) < (ssize_t) number_pixels)
+                    {
+                      SetPixelRed(q,ScaleAnyToQuantum((pixel >> 12) & 0x3ff,
+                        range));
+                      SetPixelGreen(q,GetPixelRed(q));
+                      SetPixelBlue(q,GetPixelRed(q));
+                      q++;
+                    }
                 }
               break;
             }
@@ -2389,20 +2415,21 @@ static void ImportGrayQuantum(const Image *image,QuantumInfo *quantum_info,
             p+=(ptrdiff_t) quantum_info->pad;
             q++;
           }
-          if (x++ < ((ssize_t) number_pixels-1))
+          if (x < (ssize_t) number_pixels)
             {
               p=PushLongPixel(quantum_info->endian,p,&pixel);
               SetPixelRed(q,ScaleAnyToQuantum((pixel >> 2) & 0x3ff,range));
               SetPixelGreen(q,GetPixelRed(q));
               SetPixelBlue(q,GetPixelRed(q));
               q++;
-            }
-          if (x++ < (ssize_t) number_pixels)
-            {
-              SetPixelRed(q,ScaleAnyToQuantum((pixel >> 12) & 0x3ff,range));
-              SetPixelGreen(q,GetPixelRed(q));
-              SetPixelBlue(q,GetPixelRed(q));
-              q++;
+              if ((x+1) < (ssize_t) number_pixels)
+                {
+                  SetPixelRed(q,ScaleAnyToQuantum((pixel >> 12) & 0x3ff,
+                    range));
+                  SetPixelGreen(q,GetPixelRed(q));
+                  SetPixelBlue(q,GetPixelRed(q));
+                  q++;
+                }
             }
           break;
         }
@@ -2431,6 +2458,7 @@ static void ImportGrayQuantum(const Image *image,QuantumInfo *quantum_info,
             SetPixelRed(q,ScaleAnyToQuantum((QuantumAny) (pixel >> 4),range));
             SetPixelGreen(q,GetPixelRed(q));
             SetPixelBlue(q,GetPixelRed(q));
+            p+=(ptrdiff_t) quantum_info->pad;
             q++;
             p=PushShortPixel(quantum_info->endian,p,&pixel);
             SetPixelRed(q,ScaleAnyToQuantum((QuantumAny) (pixel >> 4),range));
@@ -2449,8 +2477,6 @@ static void ImportGrayQuantum(const Image *image,QuantumInfo *quantum_info,
             p+=(ptrdiff_t) quantum_info->pad;
             q++;
           }
-          if (bit != 0)
-            p++;
           break;
         }
       for (x=0; x < (ssize_t) number_pixels; x++)
@@ -2645,11 +2671,15 @@ static void ImportGrayAlphaQuantum(QuantumInfo *quantum_info,
         }
         p++;
       }
+      /*
+        Trailing pixels start at the top of the final byte (bits 7/6, 5/4,
+        3/2) and use the same polarity as the loop above.
+      */
       if ((number_pixels % 4) != 0)
-        for (bit=3; bit >= (ssize_t) (4-(number_pixels % 4)); bit-=2)
+        for (bit=0; bit < (ssize_t) (2*(number_pixels % 4)); bit+=2)
         {
           pixel=(unsigned char) (((*p) & (1 << (7-bit))) != 0 ? 0x00 : 0x01);
-          SetPixelRed(q,pixel != 0 ? 0 : QuantumRange);
+          SetPixelRed(q,pixel == 0 ? 0 : QuantumRange);
           SetPixelGreen(q,GetPixelRed(q));
           SetPixelBlue(q,GetPixelRed(q));
           SetPixelOpacity(q,((*p) & (1UL << (unsigned char) (6-bit))) == 0 ?
@@ -2707,7 +2737,7 @@ static void ImportGrayAlphaQuantum(QuantumInfo *quantum_info,
         SetPixelGreen(q,GetPixelRed(q));
         SetPixelBlue(q,GetPixelRed(q));
         p=PushQuantumPixel(quantum_info,p,&pixel);
-        SetPixelOpacity(q,ScaleAnyToQuantum(pixel,range));
+        SetPixelAlpha(q,ScaleAnyToQuantum(pixel,range));
         p+=(ptrdiff_t) quantum_info->pad;
         q++;
       }
@@ -2723,7 +2753,7 @@ static void ImportGrayAlphaQuantum(QuantumInfo *quantum_info,
         SetPixelGreen(q,GetPixelRed(q));
         SetPixelBlue(q,GetPixelRed(q));
         p=PushQuantumPixel(quantum_info,p,&pixel);
-        SetPixelOpacity(q,ScaleAnyToQuantum(pixel,range));
+        SetPixelAlpha(q,ScaleAnyToQuantum(pixel,range));
         p+=(ptrdiff_t) quantum_info->pad;
         q++;
       }
@@ -3251,7 +3281,12 @@ static void ImportIndexAlphaQuantum(const Image *image,
       unsigned char
         pixel;
 
-      for (x=((ssize_t) number_pixels-3); x > 0; x-=4)
+      /*
+        x counts pixels upward from zero: the original counted down from
+        number_pixels-3 while also using x as the index offset, writing past
+        both ends of the index queue, and it never advanced p.
+      */
+      for (x=0; x < ((ssize_t) number_pixels-3); x+=4)
       {
         for (bit=0; bit < 8; bit+=2)
         {
@@ -3259,30 +3294,30 @@ static void ImportIndexAlphaQuantum(const Image *image,
             pixel=(unsigned char) (((*p) & (1 << (7-bit))) == 0 ? 0x00 : 0x01);
           else
             pixel=(unsigned char) (((*p) & (1 << (7-bit))) != 0 ? 0x00 : 0x01);
-          SetPixelIndex(indexes+x+bit/2,pixel == 0 ? 0 : 1);
-          SetPixelRed(q,pixel == 0 ? 0 : QuantumRange);
-          SetPixelGreen(q,GetPixelRed(q));
-          SetPixelBlue(q,GetPixelRed(q));
+          SetPixelIndex(indexes+x+bit/2,PushColormapIndex(image,pixel,
+            &range_exception));
+          SetPixelRGBO(q,image->colormap+(ssize_t) GetPixelIndex(indexes+x+
+            bit/2));
           SetPixelOpacity(q,((*p) & (1UL << (unsigned char) (6-bit))) == 0 ?
             TransparentOpacity : OpaqueOpacity);
           q++;
         }
+        p++;
       }
-      if ((number_pixels % 4) != 0)
-        for (bit=0; bit < (ssize_t) (number_pixels % 4); bit+=2)
-        {
-          if (quantum_info->min_is_white == MagickFalse)
-            pixel=(unsigned char) (((*p) & (1 << (7-bit))) == 0 ? 0x00 : 0x01);
-          else
-            pixel=(unsigned char) (((*p) & (1 << (7-bit))) != 0 ? 0x00 : 0x01);
-          SetPixelIndex(indexes+x+bit/2,pixel == 0 ? 0 : 1);
-          SetPixelRed(q,pixel == 0 ? 0 : QuantumRange);
-          SetPixelGreen(q,GetPixelRed(q));
-          SetPixelBlue(q,GetPixelRed(q));
-          SetPixelOpacity(q,((*p) & (1UL << (unsigned char) (6-bit))) == 0 ?
-            TransparentOpacity : OpaqueOpacity);
-          q++;
-        }
+      for (bit=0; bit < (ssize_t) (2*(number_pixels % 4)); bit+=2)
+      {
+        if (quantum_info->min_is_white == MagickFalse)
+          pixel=(unsigned char) (((*p) & (1 << (7-bit))) == 0 ? 0x00 : 0x01);
+        else
+          pixel=(unsigned char) (((*p) & (1 << (7-bit))) != 0 ? 0x00 : 0x01);
+        SetPixelIndex(indexes+x+bit/2,PushColormapIndex(image,pixel,
+          &range_exception));
+        SetPixelRGBO(q,image->colormap+(ssize_t) GetPixelIndex(indexes+x+
+          bit/2));
+        SetPixelOpacity(q,((*p) & (1UL << (unsigned char) (6-bit))) == 0 ?
+          TransparentOpacity : OpaqueOpacity);
+        q++;
+      }
       break;
     }
     case 4:
@@ -3455,6 +3490,138 @@ static void ImportIndexAlphaQuantum(const Image *image,
     (void) ThrowMagickException(exception,GetMagickModule(),CorruptImageError,
       "InvalidColormapIndex","`%s'",image->filename);
 }
+
+static void ImportOpacityQuantum(QuantumInfo *quantum_info,
+  const MagickSizeType number_pixels,const unsigned char *magick_restrict p,
+  PixelPacket *magick_restrict q)
+{
+  ssize_t
+    x;
+
+  unsigned int
+    pixel;
+
+  switch (quantum_info->depth)
+  {
+    case 8:
+    {
+      unsigned char
+        pixel;
+
+      for (x=0; x < (ssize_t) number_pixels; x++)
+      {
+        p=PushCharPixel(p,&pixel);
+        SetPixelOpacity(q,ScaleCharToQuantum(pixel));
+        p+=(ptrdiff_t) quantum_info->pad;
+        q++;
+      }
+      break;
+    }
+    case 16:
+    {
+      unsigned short
+        pixel;
+
+      if (quantum_info->format == FloatingPointQuantumFormat)
+        {
+          for (x=0; x < (ssize_t) number_pixels; x++)
+          {
+            p=PushShortPixel(quantum_info->endian,p,&pixel);
+            SetPixelOpacity(q,ClampToQuantum((double) QuantumRange*(double)
+              HalfToSinglePrecision(pixel)));
+            p+=(ptrdiff_t) quantum_info->pad;
+            q++;
+          }
+          break;
+        }
+      for (x=0; x < (ssize_t) number_pixels; x++)
+      {
+        p=PushShortPixel(quantum_info->endian,p,&pixel);
+        SetPixelOpacity(q,ScaleShortToQuantum(pixel));
+        p+=(ptrdiff_t) quantum_info->pad;
+        q++;
+      }
+      break;
+    }
+    case 32:
+    {
+      if (quantum_info->format == FloatingPointQuantumFormat)
+        {
+          float
+            pixel;
+
+          for (x=0; x < (ssize_t) number_pixels; x++)
+          {
+            p=PushQuantumFloatPixel(quantum_info,p,&pixel);
+            SetPixelOpacity(q,ClampToQuantum(pixel));
+            p+=(ptrdiff_t) quantum_info->pad;
+            q++;
+          }
+          break;
+        }
+      for (x=0; x < (ssize_t) number_pixels; x++)
+      {
+        p=PushLongPixel(quantum_info->endian,p,&pixel);
+        SetPixelOpacity(q,ScaleLongToQuantum(pixel));
+        p+=(ptrdiff_t) quantum_info->pad;
+        q++;
+      }
+      break;
+    }
+    case 24:
+    {
+      if (quantum_info->format == FloatingPointQuantumFormat)
+        {
+          float
+            pixel;
+
+          for (x=0; x < (ssize_t) number_pixels; x++)
+          {
+            p=PushQuantumFloat24Pixel(quantum_info,p,&pixel);
+            SetPixelOpacity(q,ClampToQuantum(pixel));
+            p+=(ptrdiff_t) quantum_info->pad;
+            q++;
+          }
+          break;
+        }
+      magick_fallthrough;
+    }
+    case 64:
+    {
+      if (quantum_info->format == FloatingPointQuantumFormat)
+        {
+          double
+            pixel;
+
+          for (x=0; x < (ssize_t) number_pixels; x++)
+          {
+            p=PushDoublePixel(quantum_info,p,&pixel);
+            SetPixelOpacity(q,ClampToQuantum(pixel));
+            p+=(ptrdiff_t) quantum_info->pad;
+            q++;
+          }
+          break;
+        }
+      magick_fallthrough;
+    }
+    default:
+    {
+      QuantumAny
+        range;
+
+      range=GetQuantumRange(quantum_info->depth);
+      for (x=0; x < (ssize_t) number_pixels; x++)
+      {
+        p=PushQuantumPixel(quantum_info,p,&pixel);
+        SetPixelOpacity(q,ScaleAnyToQuantum(pixel,range));
+        p+=(ptrdiff_t) quantum_info->pad;
+        q++;
+      }
+      break;
+    }
+  }
+}
+
 
 static void ImportRedQuantum(QuantumInfo *quantum_info,
   const MagickSizeType number_pixels,const unsigned char *magick_restrict p,
@@ -3697,6 +3864,7 @@ static void ImportRGBQuantum(QuantumInfo *quantum_info,
                 SetPixelBlue(q,ScaleAnyToQuantum((QuantumAny) (pixel >> 4),
                   range));
                 q++;
+                p+=(ptrdiff_t) quantum_info->pad;
                 break;
               }
             }
@@ -3721,10 +3889,10 @@ static void ImportRGBQuantum(QuantumInfo *quantum_info,
                 SetPixelBlue(q,ScaleAnyToQuantum((QuantumAny) (pixel >> 4),
                   range));
                 q++;
+                p+=(ptrdiff_t) quantum_info->pad;
                 break;
               }
             }
-            p+=(ptrdiff_t) quantum_info->pad;
           }
           for (bit=0; bit < (ssize_t) (3*number_pixels % 2); bit++)
           {
@@ -3749,13 +3917,11 @@ static void ImportRGBQuantum(QuantumInfo *quantum_info,
                 SetPixelBlue(q,ScaleAnyToQuantum((QuantumAny) (pixel >> 4),
                   range));
                 q++;
+                p+=(ptrdiff_t) quantum_info->pad;
                 break;
               }
             }
-            p+=(ptrdiff_t) quantum_info->pad;
           }
-          if (bit != 0)
-            p++;
           break;
         }
       if (quantum_info->quantum == 32U)
@@ -3952,6 +4118,7 @@ static void ImportRGBAQuantum(QuantumInfo *quantum_info,
     }
     case 10:
     {
+      range=GetQuantumRange(quantum_info->depth);
       pixel=0;
       if (quantum_info->pack == MagickFalse)
         {
@@ -3975,20 +4142,20 @@ static void ImportRGBAQuantum(QuantumInfo *quantum_info,
                 case 0:
                 {
                   p=PushLongPixel(quantum_info->endian,p,&pixel);
-                  quantum=(size_t) (ScaleShortToQuantum((unsigned short)
-                    (((pixel >> 22) & 0x3ff) << 6)));
+                  quantum=(size_t) ScaleAnyToQuantum((QuantumAny)
+                    ((pixel >> 22) & 0x3ff),range);
                   break;
                 }
                 case 1:
                 {
-                  quantum=(size_t) (ScaleShortToQuantum((unsigned short)
-                    (((pixel >> 12) & 0x3ff) << 6)));
+                  quantum=(size_t) ScaleAnyToQuantum((QuantumAny)
+                    ((pixel >> 12) & 0x3ff),range);
                   break;
                 }
                 case 2:
                 {
-                  quantum=(size_t) (ScaleShortToQuantum((unsigned short)
-                    (((pixel >> 2) & 0x3ff) << 6)));
+                  quantum=(size_t) ScaleAnyToQuantum((QuantumAny)
+                    ((pixel >> 2) & 0x3ff),range);
                   break;
                 }
               }
@@ -4006,16 +4173,32 @@ static void ImportRGBAQuantum(QuantumInfo *quantum_info,
           }
           break;
         }
+      if (quantum_info->quantum == 32U)
+        {
+          for (x=0; x < (ssize_t) number_pixels; x++)
+          {
+            p=PushQuantumLongPixel(quantum_info,p,&pixel);
+            SetPixelRed(q,ScaleAnyToQuantum(pixel,range));
+            p=PushQuantumLongPixel(quantum_info,p,&pixel);
+            SetPixelGreen(q,ScaleAnyToQuantum(pixel,range));
+            p=PushQuantumLongPixel(quantum_info,p,&pixel);
+            SetPixelBlue(q,ScaleAnyToQuantum(pixel,range));
+            p=PushQuantumLongPixel(quantum_info,p,&pixel);
+            SetPixelAlpha(q,ScaleAnyToQuantum(pixel,range));
+            q++;
+          }
+          break;
+        }
       for (x=0; x < (ssize_t) number_pixels; x++)
       {
         p=PushQuantumPixel(quantum_info,p,&pixel);
-        SetPixelRed(q,ScaleShortToQuantum((unsigned short) (pixel << 6)));
+        SetPixelRed(q,ScaleAnyToQuantum(pixel,range));
         p=PushQuantumPixel(quantum_info,p,&pixel);
-        SetPixelGreen(q,ScaleShortToQuantum((unsigned short) (pixel << 6)));
+        SetPixelGreen(q,ScaleAnyToQuantum(pixel,range));
         p=PushQuantumPixel(quantum_info,p,&pixel);
-        SetPixelBlue(q,ScaleShortToQuantum((unsigned short) (pixel << 6)));
+        SetPixelBlue(q,ScaleAnyToQuantum(pixel,range));
         p=PushQuantumPixel(quantum_info,p,&pixel);
-        SetPixelAlpha(q,ScaleShortToQuantum((unsigned short) (pixel << 6)));
+        SetPixelAlpha(q,ScaleAnyToQuantum(pixel,range));
         q++;
       }
       break;
@@ -4203,6 +4386,7 @@ static void ImportRGBOQuantum(QuantumInfo *quantum_info,
     }
     case 10:
     {
+      range=GetQuantumRange(quantum_info->depth);
       pixel=0;
       if (quantum_info->pack == MagickFalse)
         {
@@ -4226,20 +4410,20 @@ static void ImportRGBOQuantum(QuantumInfo *quantum_info,
                 case 0:
                 {
                   p=PushLongPixel(quantum_info->endian,p,&pixel);
-                  quantum=(size_t) (ScaleShortToQuantum((unsigned short)
-                    (((pixel >> 22) & 0x3ff) << 6)));
+                  quantum=(size_t) ScaleAnyToQuantum((QuantumAny)
+                    ((pixel >> 22) & 0x3ff),range);
                   break;
                 }
                 case 1:
                 {
-                  quantum=(size_t) (ScaleShortToQuantum((unsigned short)
-                    (((pixel >> 12) & 0x3ff) << 6)));
+                  quantum=(size_t) ScaleAnyToQuantum((QuantumAny)
+                    ((pixel >> 12) & 0x3ff),range);
                   break;
                 }
                 case 2:
                 {
-                  quantum=(size_t) (ScaleShortToQuantum((unsigned short)
-                    (((pixel >> 2) & 0x3ff) << 6)));
+                  quantum=(size_t) ScaleAnyToQuantum((QuantumAny)
+                    ((pixel >> 2) & 0x3ff),range);
                   break;
                 }
               }
@@ -4257,16 +4441,32 @@ static void ImportRGBOQuantum(QuantumInfo *quantum_info,
           }
           break;
         }
+      if (quantum_info->quantum == 32U)
+        {
+          for (x=0; x < (ssize_t) number_pixels; x++)
+          {
+            p=PushQuantumLongPixel(quantum_info,p,&pixel);
+            SetPixelRed(q,ScaleAnyToQuantum(pixel,range));
+            p=PushQuantumLongPixel(quantum_info,p,&pixel);
+            SetPixelGreen(q,ScaleAnyToQuantum(pixel,range));
+            p=PushQuantumLongPixel(quantum_info,p,&pixel);
+            SetPixelBlue(q,ScaleAnyToQuantum(pixel,range));
+            p=PushQuantumLongPixel(quantum_info,p,&pixel);
+            SetPixelOpacity(q,ScaleAnyToQuantum(pixel,range));
+            q++;
+          }
+          break;
+        }
       for (x=0; x < (ssize_t) number_pixels; x++)
       {
         p=PushQuantumPixel(quantum_info,p,&pixel);
-        SetPixelRed(q,ScaleShortToQuantum((unsigned short) (pixel << 6)));
+        SetPixelRed(q,ScaleAnyToQuantum(pixel,range));
         p=PushQuantumPixel(quantum_info,p,&pixel);
-        SetPixelGreen(q,ScaleShortToQuantum((unsigned short) (pixel << 6)));
+        SetPixelGreen(q,ScaleAnyToQuantum(pixel,range));
         p=PushQuantumPixel(quantum_info,p,&pixel);
-        SetPixelBlue(q,ScaleShortToQuantum((unsigned short) (pixel << 6)));
+        SetPixelBlue(q,ScaleAnyToQuantum(pixel,range));
         p=PushQuantumPixel(quantum_info,p,&pixel);
-        SetPixelOpacity(q,ScaleShortToQuantum((unsigned short) (pixel << 6)));
+        SetPixelOpacity(q,ScaleAnyToQuantum(pixel,range));
         q++;
       }
       break;
@@ -4447,6 +4647,8 @@ MagickExport size_t ImportQuantumPixels(Image *image,CacheView *image_view,
     (void) LogMagickEvent(TraceEvent,GetMagickModule(),"%s",image->filename);
   if (pixels == (const unsigned char *) NULL)
     pixels=GetQuantumPixels(quantum_info);
+  if (pixels == (const unsigned char *) NULL)
+    return(0);
   x=0;
   p=pixels;
   if (image_view == (CacheView *) NULL)
@@ -4551,6 +4753,11 @@ MagickExport size_t ImportQuantumPixels(Image *image,CacheView *image_view,
         p,q,indexes,exception);
       break;
     }
+    case OpacityQuantum:
+    {
+      ImportOpacityQuantum((QuantumInfo *) quantum_info,number_pixels,p,q);
+      break;
+    }
     case RedQuantum:
     case CyanQuantum:
     {
@@ -4608,9 +4815,16 @@ MagickExport size_t ImportQuantumPixels(Image *image,CacheView *image_view,
         Disassociate alpha.
       */
       q=GetAuthenticPixelQueue(image);
-      if (image_view != (CacheView *) NULL)
-        q=GetCacheViewAuthenticPixelQueue(image_view);
       indexes=GetAuthenticIndexQueue(image);
+      if (image_view != (CacheView *) NULL)
+        {
+          /*
+            Use the view's own queues; the image-level queue belongs to
+            whichever thread touched the cache last.
+          */
+          q=GetCacheViewAuthenticPixelQueue(image_view);
+          indexes=GetCacheViewAuthenticIndexQueue(image_view);
+        }
       for (x=0; x < (ssize_t) number_pixels; x++)
       {
         alpha=QuantumScale*(double) GetPixelAlpha(q);
@@ -4618,7 +4832,8 @@ MagickExport size_t ImportQuantumPixels(Image *image,CacheView *image_view,
         SetPixelRed(q,ClampToQuantum(alpha*(double) GetPixelRed(q)));
         SetPixelGreen(q,ClampToQuantum(alpha*(double) GetPixelGreen(q)));
         SetPixelBlue(q,ClampToQuantum(alpha*(double) GetPixelBlue(q)));
-        if (image->colorspace == CMYKColorspace)
+        if ((image->colorspace == CMYKColorspace) &&
+            (indexes != (IndexPacket *) NULL))
           SetPixelBlack(indexes+x,ClampToQuantum(alpha*(double) GetPixelBlack(
             indexes+x)));
         q++;

@@ -162,7 +162,11 @@ static MagickBooleanType AcquireQuantumPixels(QuantumInfo *quantum_info,
 
   assert(quantum_info != (QuantumInfo *) NULL);
   assert(quantum_info->signature == MagickCoreSignature);
+  if (extent >= (size_t) (MAGICK_SSIZE_MAX-1))
+    return(MagickFalse);
   quantum_info->number_threads=(size_t) GetMagickResourceLimit(ThreadResource);
+  if (quantum_info->number_threads == 0)
+    quantum_info->number_threads=1;
   quantum_info->pixels=(MemoryInfo **) AcquireQuantumMemory(
     quantum_info->number_threads,sizeof(*quantum_info->pixels));
   if (quantum_info->pixels == (MemoryInfo **) NULL)
@@ -507,6 +511,10 @@ MagickExport unsigned char *GetQuantumPixels(const QuantumInfo *quantum_info)
 
   assert(quantum_info != (QuantumInfo *) NULL);
   assert(quantum_info->signature == MagickCoreSignature);
+  if ((quantum_info->pixels == (MemoryInfo **) NULL) || (id < 0) ||
+      ((size_t) id >= quantum_info->number_threads) ||
+      (quantum_info->pixels[id] == (MemoryInfo *) NULL))
+    return((unsigned char *) NULL);
   return((unsigned char *) GetVirtualMemoryBlob(quantum_info->pixels[id]));
 }
 
@@ -590,7 +598,7 @@ MagickExport QuantumType GetQuantumType(Image *image,ExceptionInfo *exception)
 */
 MagickPrivate void ResetQuantumState(QuantumInfo *quantum_info)
 {
-  static const unsigned int mask[32] =
+  static const unsigned int mask[33] =
   {
     0x00000000U, 0x00000001U, 0x00000003U, 0x00000007U, 0x0000000fU,
     0x0000001fU, 0x0000003fU, 0x0000007fU, 0x000000ffU, 0x000001ffU,
@@ -598,7 +606,7 @@ MagickPrivate void ResetQuantumState(QuantumInfo *quantum_info)
     0x00007fffU, 0x0000ffffU, 0x0001ffffU, 0x0003ffffU, 0x0007ffffU,
     0x000fffffU, 0x001fffffU, 0x003fffffU, 0x007fffffU, 0x00ffffffU,
     0x01ffffffU, 0x03ffffffU, 0x07ffffffU, 0x0fffffffU, 0x1fffffffU,
-    0x3fffffffU, 0x7fffffffU
+    0x3fffffffU, 0x7fffffffU, 0xffffffffU
   };
 
   assert(quantum_info != (QuantumInfo *) NULL);
@@ -769,7 +777,9 @@ MagickExport MagickBooleanType SetQuantumExtent(const Image *image,
   QuantumInfo *quantum_info)
 {
   size_t
+    bytes,
     extent,
+    length,
     quantum;
 
   /*
@@ -781,11 +791,23 @@ MagickExport MagickBooleanType SetQuantumExtent(const Image *image,
   assert(quantum_info->signature == MagickCoreSignature);
   if (IsEventLogging() != MagickFalse)
     (void) LogMagickEvent(TraceEvent,GetMagickModule(),"%s",image->filename);
-  quantum=(quantum_info->pad+6)*((quantum_info->depth+7)/8)*sizeof(double);
-  extent=MagickMax(image->columns,image->rows)*quantum;
-  if ((MagickMax(image->columns,image->rows) != 0) &&
-      (quantum != (extent/MagickMax(image->columns,image->rows))))
+  /*
+    Every product is checked: pad may be as large as MAGICK_SSIZE_MAX/5, so
+    (pad+6)*bytes*sizeof(double) can wrap on 32-bit and 64-bit size_t alike.
+  */
+  bytes=(quantum_info->depth+7)/8;
+  if (bytes == 0)
+    bytes=1;
+  if (quantum_info->pad > ((size_t) MAGICK_SSIZE_MAX-6))
     return(MagickFalse);
+  quantum=quantum_info->pad+6;
+  if (quantum > ((size_t) MAGICK_SSIZE_MAX/(bytes*sizeof(double))))
+    return(MagickFalse);
+  quantum*=bytes*sizeof(double);
+  length=MagickMax(image->columns,image->rows);
+  if ((length != 0) && (quantum > ((size_t) MAGICK_SSIZE_MAX/length)))
+    return(MagickFalse);
+  extent=length*quantum;
   if (quantum_info->pixels != (MemoryInfo **) NULL)
     {
       if (extent <= quantum_info->extent)

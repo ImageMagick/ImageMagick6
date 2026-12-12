@@ -88,6 +88,17 @@ typedef struct _QuantumInfo
 static inline Quantum ClampToQuantum(const MagickRealType quantum)
 {
 #if defined(MAGICKCORE_HDRI_SUPPORT)
+#if (MAGICKCORE_QUANTUM_DEPTH <= 16)
+  /*
+    Quantum is a float here: converting a finite double outside the float
+    range is undefined behavior (C99 6.3.1.5) and differs between x87, SSE,
+    ARM, and PowerPC, so saturate explicitly.  NaN passes through unchanged.
+  */
+  if (quantum > (MagickRealType) FLT_MAX)
+    return((Quantum) FLT_MAX);
+  if (quantum < (MagickRealType) -FLT_MAX)
+    return((Quantum) -FLT_MAX);
+#endif
   return((Quantum) quantum);
 #else
   if ((IsNaN(quantum) != 0) || (quantum <= 0.0))
