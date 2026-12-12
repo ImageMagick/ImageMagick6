@@ -483,6 +483,24 @@ static double
   FxEvaluateSubexpression(FxInfo *,const ChannelType,const ssize_t,
     const ssize_t,const char *,const size_t,double *,ExceptionInfo *);
 
+static inline ssize_t FxCastDoubleToSsizeT(const double value)
+{
+  /*
+    Portable (LP64 and LLP64) saturating conversion; casting NaN or an
+    out-of-range double directly to an integer is undefined behavior.
+  */
+  const ssize_t
+    ssize_max = (ssize_t) (~((size_t) 0) >> 1);
+
+  if (IsNaN(value) != 0)
+    return(0);
+  if (value >= (double) ssize_max)
+    return(ssize_max);
+  if (value <= (double) (-ssize_max-1))
+    return(-ssize_max-1);
+  return((ssize_t) value);
+}
+
 static inline MagickBooleanType IsFxFunction(const char *expression,
   const char *name,const size_t length)
 {
@@ -623,7 +641,7 @@ static double FxGetSymbol(FxInfo *fx_info,const ChannelType channel,
               *q='\0';
               alpha=FxEvaluateSubexpression(fx_info,channel,x,y,subexpression,
                 depth,&beta,exception);
-              i=(ssize_t) alpha;
+              i=FxCastDoubleToSsizeT(alpha);
               if (*p != '\0')
                 p++;
             }
@@ -697,6 +715,10 @@ static double FxGetSymbol(FxInfo *fx_info,const ChannelType channel,
       return(0.0);
     }
   i=GetImageIndexInList(image);
+  if (IsNaN(point.x) != 0)
+    point.x=0.0;
+  if (IsNaN(point.y) != 0)
+    point.y=0.0;
   GetMagickPixelPacket(image,&pixel);
   status=InterpolateMagickPixelPacket(image,fx_info->view[i],image->interpolate,
     point.x,point.y,&pixel,exception);
@@ -734,10 +756,13 @@ static double FxGetSymbol(FxInfo *fx_info,const ChannelType channel,
 
           color=(MagickPixelPacket *) GetValueFromSplayTree(fx_info->colors,
             name);
+          length=strlen(name);  /* length of the color name sans suffix */
           if (color != (MagickPixelPacket *) NULL)
             {
               pixel=(*color);
               p+=(ptrdiff_t) length;
+              if (*p == '.')
+                p++;
             }
           else
             if (QueryMagickColor(name,&pixel,fx_info->exception) != MagickFalse)
@@ -745,6 +770,8 @@ static double FxGetSymbol(FxInfo *fx_info,const ChannelType channel,
                 (void) AddValueToSplayTree(fx_info->colors,ConstantString(name),
                   CloneMagickPixelPacket(&pixel));
                 p+=(ptrdiff_t) length;
+                if (*p == '.')
+                  p++;
               }
         }
     }
@@ -1553,7 +1580,7 @@ static double FxEvaluateSubexpression(FxInfo *fx_info,const ChannelType channel,
             exception);
           value=(double) (CastDoubleToSizeT(alpha+0.5) & CastDoubleToSizeT(*beta+0.5));
           if (SetFxSymbolValue(fx_info,subexpression,value) == MagickFalse)
-            return(0.0);
+            FxReturn(0.0);
           FxReturn(*beta);
         }
         case BitwiseOrAssignmentOperator:
@@ -1573,7 +1600,7 @@ static double FxEvaluateSubexpression(FxInfo *fx_info,const ChannelType channel,
           value=(double) (CastDoubleToSizeT(alpha+0.5) |
             CastDoubleToSizeT(*beta+0.5));
           if (SetFxSymbolValue(fx_info,subexpression,value) == MagickFalse)
-            return(0.0);
+            FxReturn(0.0);
           FxReturn(*beta);
         }
         case LeftShiftAssignmentOperator:
@@ -1599,7 +1626,7 @@ static double FxEvaluateSubexpression(FxInfo *fx_info,const ChannelType channel,
           value=(double) (CastDoubleToSizeT(alpha+0.5) <<
             CastDoubleToSizeT(*beta+0.5));
           if (SetFxSymbolValue(fx_info,subexpression,value) == MagickFalse)
-            return(0.0);
+            FxReturn(0.0);
           FxReturn(*beta);
         }
         case RightShiftAssignmentOperator:
@@ -1625,7 +1652,7 @@ static double FxEvaluateSubexpression(FxInfo *fx_info,const ChannelType channel,
           value=(double) (CastDoubleToSizeT(alpha+0.5) >>
             CastDoubleToSizeT(*beta+0.5));
           if (SetFxSymbolValue(fx_info,subexpression,value) == MagickFalse)
-            return(0.0);
+            FxReturn(0.0);
           FxReturn(*beta);
         }
         case PowerAssignmentOperator:
@@ -1644,7 +1671,7 @@ static double FxEvaluateSubexpression(FxInfo *fx_info,const ChannelType channel,
             exception);
           value=pow(alpha,*beta);
           if (SetFxSymbolValue(fx_info,subexpression,value) == MagickFalse)
-            return(0.0);
+            FxReturn(0.0);
           FxReturn(*beta);
         }
         case ModuloAssignmentOperator:
@@ -1663,7 +1690,7 @@ static double FxEvaluateSubexpression(FxInfo *fx_info,const ChannelType channel,
             exception);
           value=fmod(alpha,*beta);
           if (SetFxSymbolValue(fx_info,subexpression,value) == MagickFalse)
-            return(0.0);
+            FxReturn(0.0);
           FxReturn(*beta);
         }
         case PlusAssignmentOperator:
@@ -1682,7 +1709,7 @@ static double FxEvaluateSubexpression(FxInfo *fx_info,const ChannelType channel,
             exception);
           value=alpha+(*beta);
           if (SetFxSymbolValue(fx_info,subexpression,value) == MagickFalse)
-            return(0.0);
+            FxReturn(0.0);
           FxReturn(*beta);
         }
         case SubtractAssignmentOperator:
@@ -1701,7 +1728,7 @@ static double FxEvaluateSubexpression(FxInfo *fx_info,const ChannelType channel,
             exception);
           value=alpha-(*beta);
           if (SetFxSymbolValue(fx_info,subexpression,value) == MagickFalse)
-            return(0.0);
+            FxReturn(0.0);
           FxReturn(*beta);
         }
         case MultiplyAssignmentOperator:
@@ -1720,7 +1747,7 @@ static double FxEvaluateSubexpression(FxInfo *fx_info,const ChannelType channel,
             exception);
           value=alpha*(*beta);
           if (SetFxSymbolValue(fx_info,subexpression,value) == MagickFalse)
-            return(0.0);
+            FxReturn(0.0);
           FxReturn(*beta);
         }
        case DivideAssignmentOperator:
@@ -1739,7 +1766,7 @@ static double FxEvaluateSubexpression(FxInfo *fx_info,const ChannelType channel,
             exception);
           value=alpha/(*beta);
           if (SetFxSymbolValue(fx_info,subexpression,value) == MagickFalse)
-            return(0.0);
+            FxReturn(0.0);
           FxReturn(*beta);
         }
         case IncrementAssignmentOperator:
@@ -1751,11 +1778,11 @@ static double FxEvaluateSubexpression(FxInfo *fx_info,const ChannelType channel,
           if (*subexpression == '\0')
             {
               if (SetFxSymbolValue(fx_info,p,value) == MagickFalse)
-                return(0.0);
+                FxReturn(0.0);
             }
           else
             if (SetFxSymbolValue(fx_info,subexpression,value) == MagickFalse)
-              return(0.0);
+              FxReturn(0.0);
           FxReturn(*beta);
         }
         case DecrementAssignmentOperator:
@@ -1767,11 +1794,11 @@ static double FxEvaluateSubexpression(FxInfo *fx_info,const ChannelType channel,
           if (*subexpression == '\0')
             {
               if (SetFxSymbolValue(fx_info,p,value) == MagickFalse)
-                return(0.0);
+                FxReturn(0.0);
             }
           else
             if (SetFxSymbolValue(fx_info,subexpression,value) == MagickFalse)
-              return(0.0);
+              FxReturn(0.0);
           FxReturn(*beta);
         }
         case LeftShiftOperator:
@@ -1908,7 +1935,7 @@ static double FxEvaluateSubexpression(FxInfo *fx_info,const ChannelType channel,
             exception);
           value=(*beta);
           if (SetFxSymbolValue(fx_info,subexpression,value) == MagickFalse)
-            return(0.0);
+            FxReturn(0.0);
           FxReturn(*beta);
         }
         case ',':
@@ -1939,8 +1966,11 @@ static double FxEvaluateSubexpression(FxInfo *fx_info,const ChannelType channel,
         length;
 
       if (depth >= FxMaxParenthesisDepth)
-        (void) ThrowMagickException(exception,GetMagickModule(),OptionError,
-          "ParenthesisNestedTooDeeply","`%s'",expression);
+        {
+          (void) ThrowMagickException(exception,GetMagickModule(),OptionError,
+            "ParenthesisNestedTooDeeply","`%s'",expression);
+          FxReturn(0.0);
+        }
       length=CopyMagickString(subexpression,expression+1,MaxTextExtent);
       if (length != 0)
         subexpression[length-1]='\0';
@@ -2020,7 +2050,7 @@ static double FxEvaluateSubexpression(FxInfo *fx_info,const ChannelType channel,
         {
           alpha=FxEvaluateSubexpression(fx_info,channel,x,y,expression+3,
             depth+1,beta,exception);
-          FxReturn(((ssize_t) alpha) & 0x01 ? -1.0 : 1.0);
+          FxReturn(FxCastDoubleToSsizeT(alpha) & 0x01 ? -1.0 : 1.0);
         }
       if (IsFxFunction(expression,"atan2",5) != MagickFalse)
         {
@@ -2160,7 +2190,7 @@ static double FxEvaluateSubexpression(FxInfo *fx_info,const ChannelType channel,
           /*
             Parse do(expression,condition test).
           */
-          length=CopyMagickString(subexpression,expression+6,
+          length=CopyMagickString(subexpression,expression+3,
             MagickPathExtent-1);
           if (length != 0)
             subexpression[length-1]='\0';
@@ -2168,12 +2198,15 @@ static double FxEvaluateSubexpression(FxInfo *fx_info,const ChannelType channel,
           for (alpha=0.0; ; )
           {
             if (IsImageTTLExpired(fx_info->images) != MagickFalse)
-              (void) ThrowMagickException(exception,GetMagickModule(),
-                ResourceLimitFatalError,"TimeLimitExceeded","`%s'",
-                fx_info->images->filename);
-            alpha=FxEvaluateSubexpression(fx_info,channel,x,y,q+1,depth+1,beta,
+              {
+                (void) ThrowMagickException(exception,GetMagickModule(),
+                  ResourceLimitFatalError,"TimeLimitExceeded","`%s'",
+                  fx_info->images->filename);
+                break;
+              }
+            alpha=FxEvaluateSubexpression(fx_info,channel,x,y,p,depth+1,beta,
               exception);
-            gamma=FxEvaluateSubexpression(fx_info,channel,x,y,p,depth+1,&sans,
+            gamma=FxEvaluateSubexpression(fx_info,channel,x,y,q+1,depth+1,&sans,
               exception);
             if (fabs(gamma) < MagickEpsilon)
               break;
@@ -2238,14 +2271,17 @@ static double FxEvaluateSubexpression(FxInfo *fx_info,const ChannelType channel,
           FxParseConditional(subexpression,',',p,q);
           alpha=FxEvaluateSubexpression(fx_info,channel,x,y,p,depth+1,&sans,
             exception);
-          (void) CopyMagickString(subexpression,q+1,MagickPathExtent-1);
+          (void) memmove(subexpression,q+1,strlen(q+1)+1);  /* overlaps */
           FxParseConditional(subexpression,',',p,q);
           for (alpha=0.0; ; )
           {
             if (IsImageTTLExpired(fx_info->images) != MagickFalse)
-              (void) ThrowMagickException(exception,GetMagickModule(),
-                ResourceLimitFatalError,"TimeLimitExceeded","`%s'",
-                fx_info->images->filename);
+              {
+                (void) ThrowMagickException(exception,GetMagickModule(),
+                  ResourceLimitFatalError,"TimeLimitExceeded","`%s'",
+                  fx_info->images->filename);
+                break;
+              }
             gamma=FxEvaluateSubexpression(fx_info,channel,x,y,p,depth+1,&sans,
               exception);
             if (fabs(gamma) < MagickEpsilon)
@@ -2325,7 +2361,7 @@ static double FxEvaluateSubexpression(FxInfo *fx_info,const ChannelType channel,
           FxParseConditional(subexpression,',',p,q);
           alpha=FxEvaluateSubexpression(fx_info,channel,x,y,p,depth+1,&sans,
             exception);
-          (void) CopyMagickString(subexpression,q+1,MagickPathExtent-1);
+          (void) memmove(subexpression,q+1,strlen(q+1)+1);  /* overlaps */
           FxParseConditional(subexpression,',',p,q);
           if (fabs(alpha) >= MagickEpsilon)
             alpha=FxEvaluateSubexpression(fx_info,channel,x,y,p,depth+1,beta,
@@ -2438,7 +2474,7 @@ static double FxEvaluateSubexpression(FxInfo *fx_info,const ChannelType channel,
             depth+1,beta,exception);
           if (*beta == 0.0)
             FxReturn(0.0);
-          FxReturn(alpha-floor((double) (alpha/(*beta))*(*beta)));
+          FxReturn(alpha-floor(alpha/(*beta))*(*beta));
         }
       if (LocaleCompare(expression,"m") == 0)
         FxReturn(FxGetSymbol(fx_info,channel,x,y,expression,depth+1,exception));
@@ -2627,9 +2663,12 @@ static double FxEvaluateSubexpression(FxInfo *fx_info,const ChannelType channel,
           for (alpha=0.0; ; )
           {
             if (IsImageTTLExpired(fx_info->images) != MagickFalse)
-              (void) ThrowMagickException(exception,GetMagickModule(),
-                ResourceLimitFatalError,"TimeLimitExceeded","`%s'",
-                fx_info->images->filename);
+              {
+                (void) ThrowMagickException(exception,GetMagickModule(),
+                  ResourceLimitFatalError,"TimeLimitExceeded","`%s'",
+                  fx_info->images->filename);
+                break;
+              }
             gamma=FxEvaluateSubexpression(fx_info,channel,x,y,p,depth+1,beta,
               exception);
             if (fabs(gamma) < MagickEpsilon)
@@ -2784,7 +2823,12 @@ static FxInfo **AcquireFxTLS(const Image *image,const char *expression,
   if (*expression != '@')
     fx_expression=ConstantString(expression);
   else
-    fx_expression=FileToString(expression,~0UL,exception);
+    fx_expression=FileToString(expression,~((size_t) 0),exception);
+  if (fx_expression == (char *) NULL)
+    {
+      fx_info=(FxInfo **) RelinquishMagickMemory(fx_info);
+      return((FxInfo **) NULL);
+    }
   for (i=0; i < (ssize_t) number_threads; i++)
   {
     MagickBooleanType
