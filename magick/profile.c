@@ -453,6 +453,19 @@ static void cmsDeleteContext(cmsContext magick_unused(ContextID))
 }
 #endif
 
+static inline size_t GetProfileThreadCount(void)
+{
+  MagickSizeType
+    limit;
+
+  limit=GetMagickResourceLimit(ThreadResource);
+  if (limit == 0)
+    limit=1;
+  if (limit > (MagickSizeType) INT_MAX)
+    limit=(MagickSizeType) INT_MAX;
+  return((size_t) limit);
+}
+
 static double **DestroyPixelTLS(double **pixels)
 {
   ssize_t
@@ -460,14 +473,14 @@ static double **DestroyPixelTLS(double **pixels)
 
   if (pixels == (double **) NULL)
     return((double **) NULL);
-  for (i=0; i < (ssize_t) GetMagickResourceLimit(ThreadResource); i++)
-    if (pixels[i] != (double *) NULL)
-      pixels[i]=(double *) RelinquishMagickMemory(pixels[i]);
+  for (i=0; pixels[i] != (double *) NULL; i++)
+    pixels[i]=(double *) RelinquishMagickMemory(pixels[i]);
   pixels=(double **) RelinquishMagickMemory(pixels);
   return(pixels);
 }
 
-static double **AcquirePixelTLS(const size_t columns,const size_t channels)
+static double **AcquirePixelTLS(const size_t columns,const size_t channels,
+  size_t *number_threads)
 {
   double
     **pixels;
@@ -475,20 +488,23 @@ static double **AcquirePixelTLS(const size_t columns,const size_t channels)
   ssize_t
     i;
 
-  size_t
-    number_threads;
-
-  number_threads=(size_t) GetMagickResourceLimit(ThreadResource);
-  pixels=(double **) AcquireQuantumMemory(number_threads,sizeof(*pixels));
+  *number_threads=GetProfileThreadCount();
+  pixels=(double **) AcquireQuantumMemory(*number_threads+1,sizeof(*pixels));
   if (pixels == (double **) NULL)
-    return((double **) NULL);
-  (void) memset(pixels,0,number_threads*sizeof(*pixels));
-  for (i=0; i < (ssize_t) number_threads; i++)
+    {
+      *number_threads=0;
+      return((double **) NULL);
+    }
+  (void) memset(pixels,0,(*number_threads+1)*sizeof(*pixels));
+  for (i=0; i < (ssize_t) *number_threads; i++)
   {
     pixels[i]=(double *) AcquireQuantumMemory(columns,channels*
       sizeof(**pixels));
     if (pixels[i] == (double *) NULL)
-      return(DestroyPixelTLS(pixels));
+      {
+        *number_threads=0;
+        return(DestroyPixelTLS(pixels));
+      }
   }
   return(pixels);
 }
@@ -498,17 +514,17 @@ static cmsHTRANSFORM *DestroyTransformTLS(cmsHTRANSFORM *transform)
   ssize_t
     i;
 
-  assert(transform != (cmsHTRANSFORM *) NULL);
-  for (i=0; i < (ssize_t) GetMagickResourceLimit(ThreadResource); i++)
-    if (transform[i] != (cmsHTRANSFORM) NULL)
-      cmsDeleteTransform(transform[i]);
+  if (transform == (cmsHTRANSFORM *) NULL)
+    return((cmsHTRANSFORM *) NULL);
+  for (i=0; transform[i] != (cmsHTRANSFORM) NULL; i++)
+    cmsDeleteTransform(transform[i]);
   transform=(cmsHTRANSFORM *) RelinquishMagickMemory(transform);
   return(transform);
 }
 
 static cmsHTRANSFORM *AcquireTransformTLS(const LCMSInfo *source_info,
   const LCMSInfo *target_info,const cmsUInt32Number flags,
-  cmsContext cms_context)
+  cmsContext cms_context,size_t *number_threads)
 {
   cmsHTRANSFORM
     *transform;
@@ -516,22 +532,25 @@ static cmsHTRANSFORM *AcquireTransformTLS(const LCMSInfo *source_info,
   ssize_t
     i;
 
-  size_t
-    number_threads;
-
-  number_threads=(size_t) GetMagickResourceLimit(ThreadResource);
-  transform=(cmsHTRANSFORM *) AcquireQuantumMemory(number_threads,
+  *number_threads=GetProfileThreadCount();
+  transform=(cmsHTRANSFORM *) AcquireQuantumMemory(*number_threads+1,
     sizeof(*transform));
   if (transform == (cmsHTRANSFORM *) NULL)
-    return((cmsHTRANSFORM *) NULL);
-  (void) memset(transform,0,number_threads*sizeof(*transform));
-  for (i=0; i < (ssize_t) number_threads; i++)
+    {
+      *number_threads=0;
+      return((cmsHTRANSFORM *) NULL);
+    }
+  (void) memset(transform,0,(*number_threads+1)*sizeof(*transform));
+  for (i=0; i < (ssize_t) *number_threads; i++)
   {
     transform[i]=cmsCreateTransformTHR(cms_context,source_info->profile,
       source_info->type,target_info->profile,target_info->type,
       target_info->intent,flags);
     if (transform[i] == (cmsHTRANSFORM) NULL)
-      return(DestroyTransformTLS(transform));
+      {
+        *number_threads=0;
+        return(DestroyTransformTLS(transform));
+      }
   }
   return(transform);
 }
@@ -1008,6 +1027,12 @@ MagickExport MagickBooleanType ProfileImage(Image *image,const char *name,
             MagickOffsetType
               progress;
 
+            size_t
+              number_threads,
+              source_threads,
+              target_threads,
+              transform_threads;
+
             ssize_t
               y;
 
@@ -1159,7 +1184,7 @@ MagickExport MagickBooleanType ProfileImage(Image *image,const char *name,
               flags|=cmsFLAGS_BLACKPOINTCOMPENSATION;
 #endif
             transform=AcquireTransformTLS(&source_info,&target_info,
-              flags,cms_context);
+              flags,cms_context,&transform_threads);
             if (transform == (cmsHTRANSFORM *) NULL)
               ThrowProfileException(ImageError,"UnableToCreateColorTransform",
                 name);
@@ -1167,9 +1192,9 @@ MagickExport MagickBooleanType ProfileImage(Image *image,const char *name,
               Transform image as dictated by the source & target image profiles.
             */
             source_info.pixels=AcquirePixelTLS(image->columns,
-              source_info.channels);
+              source_info.channels,&source_threads);
             target_info.pixels=AcquirePixelTLS(image->columns,
-              target_info.channels);
+              target_info.channels,&target_threads);
             if ((source_info.pixels == (double **) NULL) ||
                 (target_info.pixels == (double **) NULL))
               {
@@ -1193,11 +1218,14 @@ MagickExport MagickBooleanType ProfileImage(Image *image,const char *name,
               }
             if (target_info.colorspace == CMYKColorspace)
               (void) SetImageColorspace(image,target_info.colorspace);
+            number_threads=MagickMin(transform_threads,MagickMin(source_threads,
+              target_threads));
             progress=0;
             image_view=AcquireAuthenticCacheView(image,exception);
 #if defined(MAGICKCORE_OPENMP_SUPPORT)
             #pragma omp parallel for schedule(static) shared(status) \
-              magick_number_threads(image,image,image->rows,1)
+              num_threads(MagickMax(1,MagickMin((int) number_threads, \
+                GetMagickNumberThreads(image,image,image->rows,1))))
 #endif
             for (y=0; y < (ssize_t) image->rows; y++)
             {
@@ -1221,6 +1249,11 @@ MagickExport MagickBooleanType ProfileImage(Image *image,const char *name,
 
               if (status == MagickFalse)
                 continue;
+              if ((id < 0) || ((size_t) id >= number_threads))
+                {
+                  status=MagickFalse;  /* no per-thread slot for this thread */
+                  continue;
+                }
               q=GetCacheViewAuthenticPixels(image_view,0,y,image->columns,1,
                 exception);
               if (q == (PixelPacket *) NULL)

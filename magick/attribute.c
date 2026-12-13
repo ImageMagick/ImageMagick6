@@ -604,7 +604,7 @@ MagickExport size_t GetImageChannelDepth(const Image *image,
   assert(image->signature == MagickCoreSignature);
   if (IsEventLogging() != MagickFalse)
     (void) LogMagickEvent(TraceEvent,GetMagickModule(),"%s",image->filename);
-  number_threads=(size_t) GetMagickResourceLimit(ThreadResource);
+  number_threads=GetMagickThreadSlotCount(sizeof(*current_depth));
   current_depth=(size_t *) AcquireQuantumMemory(number_threads,
     sizeof(*current_depth));
   if (current_depth == (size_t *) NULL)
@@ -616,7 +616,7 @@ MagickExport size_t GetImageChannelDepth(const Image *image,
     {
 #if defined(MAGICKCORE_OPENMP_SUPPORT)
       #pragma omp parallel for schedule(static) shared(status) \
-        magick_number_threads(image,image,image->colors,1)
+        magick_number_threads_capped(image,image,image->colors,1,number_threads)
 #endif
       for (i=0; i < (ssize_t) image->colors; i++)
       {
@@ -691,7 +691,7 @@ RestoreMSCWarning
       }
 #if defined(MAGICKCORE_OPENMP_SUPPORT)
       #pragma omp parallel for schedule(static) shared(status) \
-        magick_number_threads(image,image,image->rows,1)
+        magick_number_threads_capped(image,image,image->rows,1,number_threads)
 #endif
       for (y=0; y < (ssize_t) image->rows; y++)
       {
@@ -767,7 +767,7 @@ RestoreMSCWarning
 #endif
 #if defined(MAGICKCORE_OPENMP_SUPPORT)
   #pragma omp parallel for schedule(static) shared(status) \
-    magick_number_threads(image,image,image->rows,1)
+    magick_number_threads_capped(image,image,image->rows,1,number_threads)
 #endif
   for (y=0; y < (ssize_t) image->rows; y++)
   {

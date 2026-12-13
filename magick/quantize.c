@@ -195,6 +195,7 @@
 #include "magick/option.h"
 #include "magick/pixel-private.h"
 #include "magick/quantize.h"
+#include "magick/random-private.h"
 #include "magick/quantum.h"
 #include "magick/resource_.h"
 #include "magick/string_.h"
@@ -1400,13 +1401,12 @@ MagickExport QuantizeInfo *DestroyQuantizeInfo(QuantizeInfo *quantize_info)
 
 static DoublePixelPacket **DestroyPixelTLS(DoublePixelPacket **pixels)
 {
-  ssize_t
+  size_t
     i;
 
   assert(pixels != (DoublePixelPacket **) NULL);
-  for (i=0; i < (ssize_t) GetMagickResourceLimit(ThreadResource); i++)
-    if (pixels[i] != (DoublePixelPacket *) NULL)
-      pixels[i]=(DoublePixelPacket *) RelinquishMagickMemory(pixels[i]);
+  for (i=0; pixels[i] != (DoublePixelPacket *) NULL; i++)
+    pixels[i]=(DoublePixelPacket *) RelinquishMagickMemory(pixels[i]);
   pixels=(DoublePixelPacket **) RelinquishMagickMemory(pixels);
   return(pixels);
 }
@@ -1422,12 +1422,12 @@ static DoublePixelPacket **AcquirePixelTLS(const size_t count)
   ssize_t
     i;
 
-  number_threads=(size_t) GetMagickResourceLimit(ThreadResource);
-  pixels=(DoublePixelPacket **) AcquireQuantumMemory(number_threads,
+  number_threads=GetMagickThreadSlotCount(sizeof(*pixels));
+  pixels=(DoublePixelPacket **) AcquireQuantumMemory(number_threads+1,
     sizeof(*pixels));
   if (pixels == (DoublePixelPacket **) NULL)
     return((DoublePixelPacket **) NULL);
-  (void) memset(pixels,0,number_threads*sizeof(*pixels));
+  (void) memset(pixels,0,(number_threads+1)*sizeof(*pixels));
   for (i=0; i < (ssize_t) number_threads; i++)
   {
     pixels[i]=(DoublePixelPacket *) AcquireQuantumMemory(count,2*
@@ -1488,7 +1488,7 @@ static MagickBooleanType FloydSteinbergDither(Image *image,QCubeInfo *cube_info)
   for (y=0; y < (ssize_t) image->rows; y++)
   {
     const int
-      id = GetOpenMPThreadId();
+      id = 0;  /* serial loop: only slot 0 is used */
 
     DoublePixelPacket
       *current,

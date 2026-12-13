@@ -139,23 +139,19 @@
 static MagickPixelPacket **DestroyPixelTLS(const Image *images,
   MagickPixelPacket **pixels)
 {
-  ssize_t
+  size_t
     i;
 
-  size_t
-    rows;
-
+  (void) images;
   assert(pixels != (MagickPixelPacket **) NULL);
-  rows=MagickMax(GetImageListLength(images),
-    (size_t) GetMagickResourceLimit(ThreadResource));
-  for (i=0; i < (ssize_t) rows; i++)
-    if (pixels[i] != (MagickPixelPacket *) NULL)
-      pixels[i]=(MagickPixelPacket *) RelinquishMagickMemory(pixels[i]);
+  for (i=0; pixels[i] != (MagickPixelPacket *) NULL; i++)
+    pixels[i]=(MagickPixelPacket *) RelinquishMagickMemory(pixels[i]);
   pixels=(MagickPixelPacket **) RelinquishMagickMemory(pixels);
   return(pixels);
 }
 
-static MagickPixelPacket **AcquirePixelTLS(const Image *images)
+static MagickPixelPacket **AcquirePixelTLS(const Image *images,
+  size_t *number_slots)
 {
   const Image
     *next;
@@ -171,12 +167,15 @@ static MagickPixelPacket **AcquirePixelTLS(const Image *images)
     i,
     j;
 
-  rows=MagickMax(GetImageListLength(images),
-    (size_t) GetMagickResourceLimit(ThreadResource));
-  pixels=(MagickPixelPacket **) AcquireQuantumMemory(rows,sizeof(*pixels));
+  rows=GetMagickThreadSlotCount(sizeof(*pixels));
+  *number_slots=rows;
+  rows=MagickMax(GetImageListLength(images),rows);
+  if (rows > (size_t) (MAGICK_SSIZE_MAX/sizeof(*pixels)-1))
+    return((MagickPixelPacket **) NULL);
+  pixels=(MagickPixelPacket **) AcquireQuantumMemory(rows+1,sizeof(*pixels));
   if (pixels == (MagickPixelPacket **) NULL)
     return((MagickPixelPacket **) NULL);
-  (void) memset(pixels,0,rows*sizeof(*pixels));
+  (void) memset(pixels,0,(rows+1)*sizeof(*pixels));
   columns=GetImageListLength(images);
   for (next=images; next != (Image *) NULL; next=next->next)
     columns=MagickMax(next->columns,columns);
@@ -513,7 +512,8 @@ MagickExport Image *EvaluateImages(const Image *images,
     **magick_restrict random_info;
 
   size_t
-    number_images;
+    number_images,
+    number_slots;
 
   ssize_t
     y;
@@ -538,7 +538,7 @@ MagickExport Image *EvaluateImages(const Image *images,
       image=DestroyImage(image);
       return((Image *) NULL);
     }
-  evaluate_pixels=AcquirePixelTLS(images);
+  evaluate_pixels=AcquirePixelTLS(images,&number_slots);
   if (evaluate_pixels == (MagickPixelPacket **) NULL)
     {
       image=DestroyImage(image);
@@ -560,7 +560,9 @@ MagickExport Image *EvaluateImages(const Image *images,
 #if defined(MAGICKCORE_OPENMP_SUPPORT)
       key=GetRandomSecretKey(random_info[0]);
       #pragma omp parallel for schedule(static) shared(progress,status) \
-        magick_number_threads(image,images,image->rows,key == ~0UL ? 0 : 1)
+        magick_number_threads_capped(image,images,image->rows, \
+        key == ~0UL ? 0 : 1,MagickMin(number_slots, \
+        GetRandomInfoTLSCount(random_info)))
 #endif
       for (y=0; y < (ssize_t) image->rows; y++)
       {
@@ -668,7 +670,9 @@ MagickExport Image *EvaluateImages(const Image *images,
 #if defined(MAGICKCORE_OPENMP_SUPPORT)
       key=GetRandomSecretKey(random_info[0]);
       #pragma omp parallel for schedule(static) shared(progress,status) \
-        magick_number_threads(image,images,image->rows,key == ~0UL ? 0 : 1)
+        magick_number_threads_capped(image,images,image->rows, \
+        key == ~0UL ? 0 : 1,MagickMin(number_slots, \
+        GetRandomInfoTLSCount(random_info)))
 #endif
       for (y=0; y < (ssize_t) image->rows; y++)
       {
@@ -861,7 +865,8 @@ MagickExport MagickBooleanType EvaluateImageChannel(Image *image,
 #if defined(MAGICKCORE_OPENMP_SUPPORT)
   key=GetRandomSecretKey(random_info[0]);
   #pragma omp parallel for schedule(static) shared(progress,status) \
-    magick_number_threads(image,image,image->rows,key == ~0UL ? 0 : 1)
+    magick_number_threads_capped(image,image,image->rows, \
+      key == ~0UL ? 0 : 1,GetRandomInfoTLSCount(random_info))
 #endif
   for (y=0; y < (ssize_t) image->rows; y++)
   {
@@ -2828,6 +2833,9 @@ MagickExport Image *PolynomialImageChannel(const Image *images,
     **magick_restrict polynomial_pixels,
     zero;
 
+  size_t
+    number_slots;
+
   ssize_t
     y;
 
@@ -2846,7 +2854,7 @@ MagickExport Image *PolynomialImageChannel(const Image *images,
       image=DestroyImage(image);
       return((Image *) NULL);
     }
-  polynomial_pixels=AcquirePixelTLS(images);
+  polynomial_pixels=AcquirePixelTLS(images,&number_slots);
   if (polynomial_pixels == (MagickPixelPacket **) NULL)
     {
       image=DestroyImage(image);
@@ -2863,7 +2871,7 @@ MagickExport Image *PolynomialImageChannel(const Image *images,
   polynomial_view=AcquireAuthenticCacheView(image,exception);
 #if defined(MAGICKCORE_OPENMP_SUPPORT)
   #pragma omp parallel for schedule(static) shared(progress,status) \
-    magick_number_threads(image,image,image->rows,1)
+    magick_number_threads_capped(image,image,image->rows,1,number_slots)
 #endif
   for (y=0; y < (ssize_t) image->rows; y++)
   {
@@ -3079,13 +3087,12 @@ static PixelList *DestroyPixelList(PixelList *pixel_list)
 
 static PixelList **DestroyPixelListTLS(PixelList **pixel_list)
 {
-  ssize_t
+  size_t
     i;
 
   assert(pixel_list != (PixelList **) NULL);
-  for (i=0; i < (ssize_t) GetMagickResourceLimit(ThreadResource); i++)
-    if (pixel_list[i] != (PixelList *) NULL)
-      pixel_list[i]=DestroyPixelList(pixel_list[i]);
+  for (i=0; pixel_list[i] != (PixelList *) NULL; i++)
+    pixel_list[i]=DestroyPixelList(pixel_list[i]);
   pixel_list=(PixelList **) RelinquishMagickMemory(pixel_list);
   return(pixel_list);
 }
@@ -3116,7 +3123,8 @@ static PixelList *AcquirePixelList(const size_t width,const size_t height)
   return(pixel_list);
 }
 
-static PixelList **AcquirePixelListTLS(const size_t width,const size_t height)
+static PixelList **AcquirePixelListTLS(const size_t width,const size_t height,
+  const size_t number_threads)
 {
   PixelList
     **pixel_list;
@@ -3124,15 +3132,11 @@ static PixelList **AcquirePixelListTLS(const size_t width,const size_t height)
   ssize_t
     i;
 
-  size_t
-    number_threads;
-
-  number_threads=(size_t) GetMagickResourceLimit(ThreadResource);
-  pixel_list=(PixelList **) AcquireQuantumMemory(number_threads,
+  pixel_list=(PixelList **) AcquireQuantumMemory(number_threads+1,
     sizeof(*pixel_list));
   if (pixel_list == (PixelList **) NULL)
     return((PixelList **) NULL);
-  (void) memset(pixel_list,0,number_threads*sizeof(*pixel_list));
+  (void) memset(pixel_list,0,(number_threads+1)*sizeof(*pixel_list));
   for (i=0; i < (ssize_t) number_threads; i++)
   {
     pixel_list[i]=AcquirePixelList(width,height);
@@ -3674,6 +3678,7 @@ MagickExport Image *StatisticImageChannel(const Image *image,
 
   size_t
     neighbor_height,
+    number_threads,
     neighbor_width;
 
   ssize_t
@@ -3701,7 +3706,9 @@ MagickExport Image *StatisticImageChannel(const Image *image,
     width;
   neighbor_height=height == 0 ? GetOptimalKernelWidth2D((double) height,0.5) :
     height;
-  pixel_list=AcquirePixelListTLS(neighbor_width,neighbor_height);
+  number_threads=GetMagickThreadSlotCount(sizeof(PixelList *));
+  pixel_list=AcquirePixelListTLS(neighbor_width,neighbor_height,
+    number_threads);
   if (pixel_list == (PixelList **) NULL)
     {
       statistic_image=DestroyImage(statistic_image);
@@ -3716,7 +3723,8 @@ MagickExport Image *StatisticImageChannel(const Image *image,
   statistic_view=AcquireAuthenticCacheView(statistic_image,exception);
 #if defined(MAGICKCORE_OPENMP_SUPPORT)
   #pragma omp parallel for schedule(static) shared(progress,status) \
-    magick_number_threads(image,statistic_image,statistic_image->rows,1)
+    magick_number_threads_capped(image,statistic_image,statistic_image->rows,1, \
+      number_threads)
 #endif
   for (y=0; y < (ssize_t) statistic_image->rows; y++)
   {
