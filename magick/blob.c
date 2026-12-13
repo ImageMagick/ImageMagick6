@@ -288,6 +288,9 @@ MagickExport MagickBooleanType BlobToFile(char *filename,const void *blob,
   assert(blob != (const void *) NULL);
   if (IsEventLogging() != MagickFalse)
     (void) LogMagickEvent(TraceEvent,GetMagickModule(),"%s",filename);
+  if ((*filename != '\0') &&
+      (IsPathAuthorized(WritePolicyRights,filename) == MagickFalse))
+    ThrowPolicyException(filename,MagickFalse);
   if (*filename == '\0')
     file=AcquireUniqueFileResource(filename);
   else
@@ -1978,6 +1981,9 @@ MagickExport MagickBooleanType ImageToFile(Image *image,char *filename,
   assert(filename != (const char *) NULL);
   if (IsEventLogging() != MagickFalse)
     (void) LogMagickEvent(TraceEvent,GetMagickModule(),"%s",filename);
+  if ((*filename != '\0') &&
+      (IsPathAuthorized(WritePolicyRights,filename) == MagickFalse))
+    ThrowPolicyException(filename,MagickFalse);
   if (*filename == '\0')
     file=AcquireUniqueFileResource(filename);
   else

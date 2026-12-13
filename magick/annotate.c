@@ -67,6 +67,7 @@
 #include "magick/quantum-private.h"
 #include "magick/pixel-accessor.h"
 #include "magick/policy.h"
+#include "magick/policy-private.h"
 #include "magick/property.h"
 #include "magick/resource_.h"
 #include "magick/semaphore.h"
@@ -1613,7 +1614,7 @@ static MagickBooleanType RenderFreetype(Image *image,const DrawInfo *draw_info,
     Initialize Truetype library.
   */
   exception=(&image->exception);
-  if ((draw_info->font != (char *) NULL) && (*draw_info->font == '@') &&
+  if ((draw_info->font != (char *) NULL) &&
       (IsRightsAuthorized(PathPolicyDomain,ReadPolicyRights,*draw_info->font == '@' ? draw_info->font+1 : draw_info->font) == MagickFalse))
     ThrowPolicyException(draw_info->font,MagickFalse);
   ft_status=FT_Init_FreeType(&library);
@@ -1664,6 +1665,18 @@ static MagickBooleanType RenderFreetype(Image *image,const DrawInfo *draw_info,
       return(MagickFalse);
     }
   /*
+    Authorize the path that is actually opened: the font name checked above
+    may carry a face index (e.g. @font.ttf[1]) and the font file may be a
+    symbolic link, which only IsPathAuthorized() evaluates.
+  */
+  if ((draw_info->font != (char *) NULL) &&
+      (IsPathAuthorized(ReadPolicyRights,args.pathname) == MagickFalse))
+    {
+      (void) FT_Done_FreeType(library);
+      args.pathname=DestroyString(args.pathname);
+      ThrowPolicyException(draw_info->font,MagickFalse);
+    }
+  /*
     Configure streaming interface.
   */
   stream=(FT_StreamRec *) AcquireCriticalMemory(sizeof(*stream));
@@ -1693,7 +1706,8 @@ static MagickBooleanType RenderFreetype(Image *image,const DrawInfo *draw_info,
     }
   args.pathname=DestroyString(args.pathname);
   if ((draw_info->metrics != (char *) NULL) &&
-      (IsPathAccessible(draw_info->metrics) != MagickFalse))
+      (IsPathAccessible(draw_info->metrics) != MagickFalse) &&
+      (IsPathAuthorized(ReadPolicyRights,draw_info->metrics) != MagickFalse))
     (void) FT_Attach_File(face,draw_info->metrics);
   encoding_type=FT_ENCODING_UNICODE;
   ft_status=FT_Select_Charmap(face,encoding_type);

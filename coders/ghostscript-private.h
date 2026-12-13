@@ -19,6 +19,7 @@
 #include "magick/delegate.h"
 #include "magick/delegate-private.h"
 #include "magick/exception-private.h"
+#include "magick/policy.h"
 #include "coders/bytebuffer-private.h"
 
 static inline size_t AppendImageFilenameScene(const char *format,int value,
@@ -243,6 +244,21 @@ static inline MagickBooleanType InvokeGhostscriptDelegate(
   if (argv == (char **) NULL)
     {
       (ghost_info->delete_instance)(interpreter);
+      return(MagickFalse);
+    }
+  if ((argc < 2) || (IsRightsAuthorized(DelegatePolicyDomain,
+       ExecutePolicyRights,argv[1]) == MagickFalse))
+    {
+      /*
+        The in-process library bypasses ExternalDelegateCommand(), so apply
+        the same delegate policy check to the program name (e.g. gs).
+      */
+      (void) ThrowMagickException(exception,GetMagickModule(),PolicyError,
+        "NotAuthorized","`%s'",argc < 2 ? command : argv[1]);
+      (ghost_info->delete_instance)(interpreter);
+      for (i=0; i < (ssize_t) argc; i++)
+        argv[i]=DestroyString(argv[i]);
+      argv=(char **) RelinquishMagickMemory(argv);
       return(MagickFalse);
     }
   (void) (ghost_info->set_stdio)(interpreter,(int (MagickDLLCall *)(void *,
