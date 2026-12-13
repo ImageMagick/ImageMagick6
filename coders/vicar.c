@@ -208,7 +208,8 @@ static Image *ReadVICARImage(const ImageInfo *image_info,
   length=0;
   image->columns=0;
   image->rows=0;
-  while (isgraph((int) ((unsigned char) c)) && ((image->columns == 0) || (image->rows == 0)))
+  while ((c != EOF) && isgraph((int) ((unsigned char) c)) &&
+         ((image->columns == 0) || (image->rows == 0)))
   {
     if (isalnum((int) ((unsigned char) c)) == MagickFalse)
       {
@@ -240,7 +241,7 @@ static Image *ReadVICARImage(const ImageInfo *image_info,
           c=ReadBlobByte(image);
           count++;
         }
-        if (value_expected == MagickFalse)
+        if ((value_expected == MagickFalse) || (c == EOF))
           continue;
         p=value;
         while (isalnum((int) ((unsigned char) c)))
