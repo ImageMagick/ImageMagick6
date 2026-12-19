@@ -158,6 +158,10 @@
 
   <!-- Disallow stdin and stdout image I/O. -->
   <!-- <policy domain="path" rights="none" pattern="-"/> -->
+  <!-- <policy domain="path" rights="none" pattern="/dev/stdin"/> -->
+  <!-- <policy domain="path" rights="none" pattern="/dev/stdout"/> -->
+  <!-- <policy domain="path" rights="none" pattern="/dev/stderr"/> -->
+  <!-- <policy domain="path" rights="none" pattern="/dev/fd/*"/> -->
 
   <!-- Prevent access to sensitive system locations. -->
   <!-- <policy domain="path" rights="none" pattern="/etc/*"/> -->
@@ -201,6 +205,10 @@
   <!-- Maximum size and count of an image profile. -->
   <!-- <policy domain="system" name="max-profile-size" value="16MiB"/> -->
   <!-- <policy domain="system" name="max-profile-count" value="16"/> -->
+
+  <!-- Maximum glyphs in one text operation and in all text of an SVG
+       document (built-in default 32768 and 65536; this is a hard ceiling). -->
+  <!-- <policy domain="system" name="max-text-glyphs" value="32768"/> -->
 
   <!-- Refuse paths whose basename is a symbolic link. -->
   <!-- <policy domain="system" name="symlink" rights="none" pattern="follow"/> -->

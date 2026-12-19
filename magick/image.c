@@ -1684,8 +1684,18 @@ MagickExport size_t InterpretImageFilename(const ImageInfo *image_info,
   assert(filename != (char *) NULL);
   literal=GetPolicyValue("system:filename:literal");
   if (literal == (char *) NULL)
-    literal=(char *) GetImageRegistry(StringRegistryType,"filename:literal",
-      &image->exception);
+    {
+      ExceptionInfo
+        *exception;
+
+      /*
+        The image is optional: do not reach through it for an exception.
+      */
+      exception=AcquireExceptionInfo();
+      literal=(char *) GetImageRegistry(StringRegistryType,"filename:literal",
+        exception);
+      exception=DestroyExceptionInfo(exception);
+    }
   if (IsStringTrue(literal) != MagickFalse)
     {
       if (literal != (char *) NULL)

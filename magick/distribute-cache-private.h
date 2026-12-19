@@ -31,8 +31,8 @@ typedef struct _DistributeCacheInfo
   int
     file;  /* connected socket, or -1 */
 
-  uint64_t
-    session_key;  /* per-connection key; wiped on destroy */
+  void
+    *session;  /* opaque per-connection keys and counters; wiped on destroy */
 
   char
     hostname[MagickPathExtent];  /* same bound CopyMagickString() uses */
