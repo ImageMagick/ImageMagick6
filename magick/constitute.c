@@ -1546,9 +1546,18 @@ MagickExport MagickBooleanType WriteImages(const ImageInfo *image_info,
     if (number_images != 1)
       progress_monitor=SetImageProgressMonitor(p,(MagickProgressMonitor) NULL,
         p->client_data);
+    if (write_info->blob != (void *) NULL)
+      {
+        DisassociateBlob(p);
+        SetBlobExempt(p,MagickTrue);
+      }
     status&=WriteImage(write_info,p);
     if (write_info->blob != (void *) NULL)
-      SyncBlobStream(write_info,p,images);
+      {
+        SyncBlobStream(write_info,p,images);
+        if (p != images)
+          SetBlobExempt(p,MagickFalse);
+      }
     GetImageException(p,exception);
     if (number_images != 1)
       (void) SetImageProgressMonitor(p,progress_monitor,p->client_data);
