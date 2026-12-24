@@ -41,6 +41,7 @@
 #include "magick/cache-private.h"
 #include "magick/client.h"
 #include "magick/configure.h"
+#include "magick/configure-private.h"
 #include "magick/exception.h"
 #include "magick/exception-private.h"
 #include "magick/hashmap-private.h"
@@ -77,6 +78,14 @@
 /*
   Typedef declarations.
 */
+typedef enum
+{
+  SystemPolicyOrigin,   /* administrator, e.g. /etc/ImageMagick-6/policy.xml */
+  UserPolicyOrigin,     /* e.g. $HOME/.config/ImageMagick/policy.xml */
+  RuntimePolicyOrigin,  /* SetMagickSecurityPolicy() */
+  NumberPolicyOrigins
+} PolicyOrigin;
+
 struct _PolicyInfo
 {
   char
@@ -96,8 +105,10 @@ struct _PolicyInfo
   MagickBooleanType
     exempt,
     stealth,
-    debug,
-    user;  /* added by SetMagickSecurityPolicy(): may restrict, not grant */
+    debug;
+
+  PolicyOrigin
+    origin;  /* any origin but the system may restrict, not grant */
 
   SemaphoreInfo
     *semaphore;
@@ -147,6 +158,7 @@ static MagickBooleanType
     ExceptionInfo *);
 
 static void
+  ClampPolicyValue(LinkedListInfo *,PolicyInfo *),
   *DestroyPolicyElement(void *);
 
 /*
@@ -176,6 +188,48 @@ static void
 %    o exception: return any errors or warnings in this structure.
 %
 */
+
+#if !MAGICKCORE_ZERO_CONFIGURATION_SUPPORT
+static MagickBooleanType LoadUserPolicyCache(LinkedListInfo *cache,
+  const StringInfo *option,ExceptionInfo *exception)
+{
+  LinkedListInfo
+    *user_policies;
+
+  MagickBooleanType
+    status;
+
+  PolicyInfo
+    *p;
+
+  /*
+    Load to a separate list so that any policy the file pulls in with an
+    <include/> element is attributed to the user as well.
+  */
+  user_policies=NewLinkedList(0);
+  status=LoadPolicyCache(user_policies,(const char *)
+    GetStringInfoDatum(option),GetStringInfoPath(option),0,exception);
+  while (status != MagickFalse)
+  {
+    p=(PolicyInfo *) RemoveElementFromLinkedList(user_policies,0);
+    if (p == (PolicyInfo *) NULL)
+      break;
+    p->origin=UserPolicyOrigin;
+    ClampPolicyValue(cache,p);
+    status=AppendValueToLinkedList(cache,p);
+    if (status == MagickFalse)
+      {
+        (void) ThrowMagickException(exception,GetMagickModule(),
+          ResourceLimitError,"MemoryAllocationFailed","`%s'",
+          p->name == (char *) NULL ? "" : p->name);
+        (void) DestroyPolicyElement(p);
+      }
+  }
+  user_policies=DestroyLinkedList(user_policies,DestroyPolicyElement);
+  return(status);
+}
+#endif
+
 static LinkedListInfo *AcquirePolicyCache(const char *filename,
   ExceptionInfo *exception)
 {
@@ -207,16 +261,41 @@ static LinkedListInfo *AcquirePolicyCache(const char *filename,
     LinkedListInfo
       *options;
 
+    /*
+      Load the system policies first, then the per-user policies.  The latter
+      are under the control of the user: they may restrict what the system
+      policies permit, but never grant what they deny.
+    */
     options=GetConfigureOptions(filename,exception);
     option=(const StringInfo *) GetNextValueInLinkedList(options);
     while (option != (const StringInfo *) NULL)
     {
-      status&=LoadPolicyCache(cache,(const char *) GetStringInfoDatum(option),
-        GetStringInfoPath(option),0,exception);
-      if (status == MagickFalse)
-        break;
+      if (IsUserConfigureFile(GetStringInfoPath(option),filename) ==
+          MagickFalse)
+        {
+          status=LoadPolicyCache(cache,(const char *)
+            GetStringInfoDatum(option),GetStringInfoPath(option),0,exception);
+          if (status == MagickFalse)
+            break;
+        }
       option=(const StringInfo *) GetNextValueInLinkedList(options);
     }
+    if (status != MagickFalse)
+      {
+        ResetLinkedListIterator(options);
+        option=(const StringInfo *) GetNextValueInLinkedList(options);
+        while (option != (const StringInfo *) NULL)
+        {
+          if (IsUserConfigureFile(GetStringInfoPath(option),filename) !=
+              MagickFalse)
+            {
+              status=LoadUserPolicyCache(cache,option,exception);
+              if (status == MagickFalse)
+                break;
+            }
+          option=(const StringInfo *) GetNextValueInLinkedList(options);
+        }
+      }
     options=DestroyConfigureOptions(options);
   }
 #endif
@@ -829,6 +908,13 @@ static MagickBooleanType IsPolicyCacheInstantiated(ExceptionInfo *exception)
 %  broad deny rules first, followed by specific exceptions, and review
 %  ordering to avoid accidental authorization.
 %
+%  "Last match wins" applies among policies of the same origin: the system
+%  (administrator) policies, the per-user policies (e.g.
+%  $HOME/.config/ImageMagick/policy.xml), and those added at runtime with
+%  SetMagickSecurityPolicy().  Every origin must authorize the request, so
+%  per-user and runtime policies can restrict rights but never grant a right the
+%  system policies deny.
+%
 %  The format of the IsRightsAuthorized method is:
 %
 %      MagickBooleanType IsRightsAuthorized(const PolicyDomain domain,
@@ -910,18 +996,25 @@ MagickExport MagickBooleanType IsRightsAuthorizedByName(
     *exception;
 
   MagickBooleanType
-    matched_any[2] = { MagickFalse, MagickFalse },
+    matched_any[NumberPolicyOrigins],
     paths_provisioned = MagickFalse,
-    resolved_matched_any[2] = { MagickFalse, MagickFalse },
+    resolved_matched_any[NumberPolicyOrigins],
     status;
 
   PolicyRights
-    effective_rights[2] = { AllPolicyRights, AllPolicyRights },
-    resolved_rights[2] = { AllPolicyRights, AllPolicyRights };
+    effective_rights[NumberPolicyOrigins],
+    resolved_rights[NumberPolicyOrigins];
 
   ssize_t
     i;
 
+  for (i=0; i < (ssize_t) NumberPolicyOrigins; i++)
+  {
+    matched_any[i]=MagickFalse;
+    resolved_matched_any[i]=MagickFalse;
+    effective_rights[i]=AllPolicyRights;
+    resolved_rights[i]=AllPolicyRights;
+  }
   /*
     Load policies.
   */
@@ -988,10 +1081,11 @@ MagickExport MagickBooleanType IsRightsAuthorizedByName(
     resolved path.  Both evaluations must authorize the request, so a symbolic
     link inside an allowed directory cannot reach a target the policy denies.
 
-    Policies added at runtime by SetMagickSecurityPolicy() are evaluated
-    separately (last match wins among themselves) and the result is
-    intersected with the system policy, so a user policy may restrict rights
-    but can never grant a right that policy.xml denies.
+    Per-user policies and policies added at runtime by
+    SetMagickSecurityPolicy() are each evaluated separately (last match wins
+    among themselves) and the results are intersected with the system policy, so
+    they may restrict rights but can never grant a right the system policy
+    denies.
   */
   LockSemaphoreInfo(policy_semaphore);
   p=GetHeadElementInLinkedList(policy_cache);
@@ -1003,12 +1097,12 @@ MagickExport MagickBooleanType IsRightsAuthorizedByName(
     MagickBooleanType
       match = MagickFalse;
 
-    ssize_t
-      source;
+    PolicyOrigin
+      origin;
 
     if ((policy->domain != domain) || (policy->pattern == (char *) NULL))
       continue;
-    source=policy->user != MagickFalse ? 1 : 0;
+    origin=policy->origin;
     if ((name != (char *) NULL) && ((policy->name == (char *) NULL) ||
          (LocaleCompare(name,policy->name) != 0)))
       continue;
@@ -1028,23 +1122,23 @@ MagickExport MagickBooleanType IsRightsAuthorizedByName(
         if ((resolved_path != (char *) NULL) &&
             (IsPathPolicyMatch(resolved_path,policy->pattern) != MagickFalse))
           {
-            resolved_matched_any[source]=MagickTrue;
-            resolved_rights[source]=policy->rights;
+            resolved_matched_any[origin]=MagickTrue;
+            resolved_rights[origin]=policy->rights;
           }
       }
     else
       match=GlobExpression(pattern,policy->pattern,MagickFalse);
     if (match == MagickFalse)
       continue;
-    matched_any[source]=MagickTrue;
-    effective_rights[source]=policy->rights;
+    matched_any[origin]=MagickTrue;
+    effective_rights[origin]=policy->rights;
   }
   UnlockSemaphoreInfo(policy_semaphore);
   /*
     Is rights authorized?
   */
   status=MagickTrue;
-  for (i=0; i < 2; i++)
+  for (i=0; i < (ssize_t) NumberPolicyOrigins; i++)
   {
     if ((matched_any[i] != MagickFalse) &&
         (IsPolicyRightsGranted(rights,effective_rights[i]) == MagickFalse))
@@ -1320,14 +1414,21 @@ static MagickBooleanType LoadPolicyCache(LinkedListInfo *cache,const char *xml,
                   else
                     (void) ConcatenateMagickString(path,token,MagickPathExtent);
                   include_xml=FileToXML(path,~0UL);
-                  if (include_xml != (char *) NULL)
+                  if (include_xml == (char *) NULL)
                     {
-                      if (LoadPolicyCache(cache,include_xml,path,depth+1,exception) == MagickFalse)
-                        status=MagickFalse;
-                      include_xml=(char *) RelinquishMagickMemory(include_xml);
-                      if (status == MagickFalse)
-                        break;
+                      /*
+                        Fail closed: the file may hold rules that deny rights.
+                      */
+                      (void) ThrowMagickException(exception,GetMagickModule(),
+                        ConfigureError,"UnableToOpenConfigureFile","`%s'",path);
+                      status=MagickFalse;
+                      break;
                     }
+                  if (LoadPolicyCache(cache,include_xml,path,depth+1,exception) == MagickFalse)
+                    status=MagickFalse;
+                  include_xml=(char *) RelinquishMagickMemory(include_xml);
+                  if (status == MagickFalse)
+                    break;
                 }
             }
         }
@@ -1604,26 +1705,55 @@ static MagickSizeType PolicyValueToLimit(const PolicyDomain domain,
   return(StringToMagickSizeType(value,100.0));
 }
 
-static void ClampUserPolicyValue(PolicyInfo *policy_info)
+static const char *GetPolicyValueInForce(LinkedListInfo *cache,
+  const PolicyDomain domain,const char *name,const PolicyOrigin origin)
 {
-  char
-    *current,
-    key[MagickPathExtent];
+  const char
+    *value = (const char *) NULL;
 
-  MagickBooleanType
-    larger_is_stricter = MagickFalse;
-
-  MagickSizeType
-    current_limit,
-    user_limit;
+  ElementInfo
+    *p;
 
   /*
-    A user policy may tighten a limit already in force, never loosen it.
-    Clamp the stored value too, because GetPolicyValue() returns the last
-    matching policy and later limit updates are clamped against it.
+    Return the value in force, considering only policies up to and including
+    the specified origin.  Last match wins.
   */
-  if ((policy_info->name == (char *) NULL) ||
-      (policy_info->value == (char *) NULL))
+  p=GetHeadElementInLinkedList(cache);
+  for ( ; p != (ElementInfo *) NULL; p=p->next)
+  {
+    const PolicyInfo
+      *policy = (const PolicyInfo *) p->value;
+
+    if ((policy->origin > origin) || (policy->domain != domain) ||
+        (policy->name == (char *) NULL) ||
+        (LocaleCompare(name,policy->name) != 0))
+      continue;
+    value=policy->value;
+  }
+  if ((value != (const char *) NULL) && (*value == '\0'))
+    value=(const char *) NULL;
+  return(value);
+}
+
+static void ClampPolicyValue(LinkedListInfo *cache,PolicyInfo *policy_info)
+{
+  const char
+    *current;
+
+  MagickBooleanType
+    is_limit = MagickFalse,
+    larger_is_stricter = MagickFalse;
+
+  PolicyOrigin
+    origin;
+
+  /*
+    A per-user or runtime policy may tighten a limit already in force, never
+    loosen it.  Clamp the stored value too, because GetPolicyValue() returns
+    the last matching policy and later limit updates are clamped against it.
+    The caller must hold the policy semaphore.
+  */
+  if (policy_info->name == (char *) NULL)
     return;
   switch (policy_info->domain)
   {
@@ -1631,11 +1761,10 @@ static void ClampUserPolicyValue(PolicyInfo *policy_info)
     {
       if (ParseCommandOption(MagickResourceOptions,MagickFalse,
             policy_info->name) < 0)
-        return;
+        break;
+      is_limit=MagickTrue;
       if (LocaleCompare(policy_info->name,"throttle") == 0)
         larger_is_stricter=MagickTrue;
-      (void) FormatLocaleString(key,MagickPathExtent,"resource:%s",
-        policy_info->name);
       break;
     }
     case SystemPolicyDomain:
@@ -1644,32 +1773,68 @@ static void ClampUserPolicyValue(PolicyInfo *policy_info)
         larger_is_stricter=MagickTrue;
       else
         if ((LocaleCompare(policy_info->name,"max-memory-request") != 0) &&
-            (LocaleCompare(policy_info->name,"max-profile-size") != 0) &&
             (LocaleCompare(policy_info->name,"max-profile-count") != 0) &&
+            (LocaleCompare(policy_info->name,"max-profile-size") != 0) &&
             (LocaleCompare(policy_info->name,"max-text-glyphs") != 0))
-          return;
-      (void) FormatLocaleString(key,MagickPathExtent,"system:%s",
-        policy_info->name);
+          break;
+      is_limit=MagickTrue;
       break;
     }
     default:
-      return;
+      break;
   }
-  current=GetPolicyValue(key);
-  if (current == (char *) NULL)
-    return;
-  current_limit=PolicyValueToLimit(policy_info->domain,policy_info->name,
-    current);
-  user_limit=PolicyValueToLimit(policy_info->domain,policy_info->name,
-    policy_info->value);
-  if (((larger_is_stricter == MagickFalse) && (user_limit > current_limit)) ||
-      ((larger_is_stricter != MagickFalse) && (user_limit < current_limit)))
+  if ((is_limit == MagickFalse) &&
+      ((LocaleCompare(policy_info->name,"memory-map") == 0) ||
+       (LocaleCompare(policy_info->name,"pixel-cache-memory") == 0)))
     {
-      policy_info->value=DestroyString(policy_info->value);
-      policy_info->value=current;
+      /*
+        Requiring anonymous memory mapping is the one value that can only
+        restrict.  Any other value has no effect except to hide a policy that
+        does require it (pixel-cache-memory is a deprecated alias that takes
+        precedence over cache:memory-map), so withdraw the policy.
+      */
+      if ((policy_info->value == (char *) NULL) ||
+          (LocaleCompare(policy_info->value,"anonymous") != 0))
+        policy_info->name=DestroyString(policy_info->name);
       return;
     }
-  current=DestroyString(current);
+  /*
+    Compare a per-user policy against the system policies only, so the last
+    match still wins within the user's own file.  A limit set at runtime can
+    only be lowered, so compare it against everything in force.  If not a
+    numeric limit (e.g. font, temporary-path, shared-secret), there is no
+    stricter or looser: a value defined by a more trusted origin is not this
+    policy's to replace.
+  */
+  origin=RuntimePolicyOrigin;
+  if ((is_limit == MagickFalse) || (policy_info->origin == UserPolicyOrigin))
+    origin=(PolicyOrigin) (policy_info->origin-1);
+  current=GetPolicyValueInForce(cache,policy_info->domain,policy_info->name,
+    origin);
+  if (current == (const char *) NULL)
+    return;
+  if ((is_limit != MagickFalse) && (policy_info->value != (char *) NULL) &&
+      (*policy_info->value != '\0'))
+    {
+      MagickSizeType
+        current_limit,
+        limit;
+
+      current_limit=PolicyValueToLimit(policy_info->domain,policy_info->name,
+        current);
+      limit=PolicyValueToLimit(policy_info->domain,policy_info->name,
+        policy_info->value);
+      if (((larger_is_stricter == MagickFalse) && (limit <= current_limit)) ||
+          ((larger_is_stricter != MagickFalse) && (limit >= current_limit)))
+        return;
+    }
+  /*
+    Looser, or a missing or empty value, which GetPolicyValue() would report as
+    no policy at all: keep the value in force.
+  */
+  if (policy_info->value != (char *) NULL)
+    policy_info->value=DestroyString(policy_info->value);
+  policy_info->value=AcquirePolicyString(current,1);
 }
 
 MagickExport MagickBooleanType SetMagickSecurityPolicy(const char *policy,
@@ -1716,8 +1881,10 @@ MagickExport MagickBooleanType SetMagickSecurityPolicy(const char *policy,
   p=(PolicyInfo *) GetNextValueInLinkedList(user_policies);
   while (p != (PolicyInfo *) NULL)
   {
-    p->user=MagickTrue;
-    ClampUserPolicyValue(p);
+    p->origin=RuntimePolicyOrigin;
+    LockSemaphoreInfo(policy_semaphore);
+    ClampPolicyValue(policy_cache,p);
+    UnlockSemaphoreInfo(policy_semaphore);
     if ((p->name != (char *) NULL) && (p->value != (char *) NULL))
       (void) SetMagickSecurityPolicyValue(p->domain,p->name,p->value,exception);
     p=(PolicyInfo *) GetNextValueInLinkedList(user_policies);

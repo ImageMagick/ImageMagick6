@@ -316,6 +316,8 @@
 <p>This flexibility is intentional. ImageMagick ships in an open state so it can be embedded into controlled environments, containers, pipelines, or isolated servers, where administrators can then tighten the policy to match their needs. <strong class="text-warning">The more untrusted input you expect to handle, the more restrictive your policy should be</strong>.</p>
 
 <p>ImageMagick generally evaluates security policies using a "last matching policy wins" model. For path policies, ImageMagick additionally evaluates canonical filesystem paths (resolved paths) and enforces canonical denies to prevent policy bypass through alternate path representations, symlinks, or path traversal tricks. As a result, path authorization may be more restrictive than a simple last-match-wins evaluation.<p>
+
+<p>"Last matching policy wins" applies within a single level of trust.  A per-user <code>policy.xml</code> (e.g. <code>$HOME/.config/ImageMagick/policy.xml</code> or <code>$HOME/.magick/policy.xml</code>), or a policy set by a program with <code>SetMagickSecurityPolicy()</code>, can only <em>tighten</em> the system policy: it can deny additional rights or lower a limit, but it cannot grant a right the system policy denies, raise a limit the system policy sets, or replace any other value the system policy defines.  To relax the system policy, edit the system <code>policy.xml</code>.</p>
 <p>Path policies are evaluated against both the supplied path and its canonical form. Canonical path denies cannot be bypassed by later rules that only match alternative lexical representations of the same filesystem location.</p>
 
 <h2><a class="anchor" id="environment"></a>Selecting the Right Security Policy for Your Environment</h2>

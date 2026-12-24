@@ -126,6 +126,7 @@ MAGICK_BASE_SRCS = \
   magick/compress.h \
   magick/configure.c \
   magick/configure.h \
+  magick/configure-private.h \
   magick/constitute.c \
   magick/constitute.h \
   magick/constitute-private.h \
@@ -447,6 +448,7 @@ MAGICK_NOINST_HDRS = \
   magick/colorspace-private.h \
   magick/compare-private.h \
   magick/composite-private.h \
+  magick/configure-private.h \
   magick/constitute-private.h \
   magick/delegate-private.h \
   magick/display-private.h \

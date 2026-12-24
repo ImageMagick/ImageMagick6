@@ -41,6 +41,7 @@ TESTS_XFAIL_TESTS =
 TESTS_TESTS = \
 	tests/cli-pipe.tap \
 	tests/cli-colorspace.tap \
+	tests/cli-policy.tap \
 	tests/validate-colorspace.tap \
 	tests/validate-compare.tap \
 	tests/validate-composite.tap \

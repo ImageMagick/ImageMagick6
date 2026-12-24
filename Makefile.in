@@ -1453,7 +1453,8 @@ am__magick_libMagickCore_@MAGICK_MAJOR_VERSION@_@MAGICK_ABI_SUFFIX@_la_SOURCES_D
 	magick/colorspace-private.h magick/compare.c magick/compare.h \
 	magick/compare-private.h magick/composite.c magick/composite.h \
 	magick/composite-private.h magick/compress.c magick/compress.h \
-	magick/configure.c magick/configure.h magick/constitute.c \
+	magick/configure.c magick/configure.h \
+	magick/configure-private.h magick/constitute.c \
 	magick/constitute.h magick/constitute-private.h \
 	magick/decorate.c magick/decorate.h magick/distribute-cache.c \
 	magick/distribute-cache.h magick/distribute-cache-private.h \
@@ -4745,6 +4746,7 @@ MAGICK_BASE_SRCS = \
   magick/compress.h \
   magick/configure.c \
   magick/configure.h \
+  magick/configure-private.h \
   magick/constitute.c \
   magick/constitute.h \
   magick/constitute-private.h \
@@ -5061,6 +5063,7 @@ MAGICK_NOINST_HDRS = \
   magick/colorspace-private.h \
   magick/compare-private.h \
   magick/composite-private.h \
+  magick/configure-private.h \
   magick/constitute-private.h \
   magick/delegate-private.h \
   magick/display-private.h \
@@ -5609,6 +5612,7 @@ TESTS_XFAIL_TESTS =
 TESTS_TESTS = \
 	tests/cli-pipe.tap \
 	tests/cli-colorspace.tap \
+	tests/cli-policy.tap \
 	tests/validate-colorspace.tap \
 	tests/validate-compare.tap \
 	tests/validate-composite.tap \
