@@ -2142,8 +2142,7 @@ static MagickBooleanType RenderFreetype(Image *image,const DrawInfo *draw_info,
             continue;
           q=(PixelPacket *) NULL;
           if ((x_offset < 0) || (x_offset >= (ssize_t) image->columns) ||
-              ((size_t) bitmap->bitmap.width > (image->columns-(size_t)
-               x_offset)))
+              ((size_t) bitmap->bitmap.width > (image->columns-(size_t) x_offset)))
             active=MagickFalse;  /* row is clipped: composite by pixel */
           else
             {
@@ -2175,8 +2174,7 @@ static MagickBooleanType RenderFreetype(Image *image,const DrawInfo *draw_info,
             if (draw_info->text_antialias == MagickFalse)
               fill_opacity=fill_opacity >= 0.5 ? 1.0 : 0.0;
             if (active == MagickFalse)
-              q=GetCacheViewAuthenticPixels(image_view,x_offset,y_offset,1,1,
-                exception);
+              q=GetCacheViewAuthenticPixels(image_view,x_offset,y_offset,1,1,exception);
             if (q == (PixelPacket *) NULL)
               continue;
             if (transparent_fill == MagickFalse)
@@ -2192,11 +2190,9 @@ static MagickBooleanType RenderFreetype(Image *image,const DrawInfo *draw_info,
                   Sa,
                   Da;
 
-                Da=1.0-(QuantumScale*((double) QuantumRange-(double)
-                  q->opacity));
+                Da=1.0-(QuantumScale*((double) QuantumRange-(double) q->opacity));
                 Sa=fill_opacity;
-                fill_opacity=(1.0-RoundToUnity(Sa+Da-Sa*Da))*(double)
-                  QuantumRange;
+                fill_opacity=(1.0-RoundToUnity(Sa+Da-Sa*Da))*(double) QuantumRange;
                 SetPixelAlpha(q,fill_opacity);
               }
             if (active == MagickFalse)
@@ -2234,8 +2230,7 @@ static MagickBooleanType RenderFreetype(Image *image,const DrawInfo *draw_info,
     if ((fabs(draw_info->interword_spacing) >= MagickEpsilon) &&
         (IsUTFSpace(GetUTFCode(p+grapheme[i].cluster)) != MagickFalse) &&
         (IsUTFSpace(code) == MagickFalse))
-      origin.x+=(FT_Pos) CastDoubleToFTLong(64.0*
-        draw_info->interword_spacing);
+      origin.x+=(FT_Pos) CastDoubleToFTLong(64.0*draw_info->interword_spacing);
     else
       if (i == last_character)
         origin.x+=MagickMax((FT_Pos) grapheme[i].x_advance,bounds.xMax);
