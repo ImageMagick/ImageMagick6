@@ -501,13 +501,26 @@ static Image *ReadICONImage(const ImageInfo *image_info,
             (void) LogMagickEvent(CoderEvent,GetMagickModule(),
               "   bpp    = %.17g",(double) bits_per_pixel);
           }
-      if ((number_colors != 0) || (bits_per_pixel <= 16U))
+      image->storage_class=DirectClass;
+      image->colors=0;
+      if (bits_per_pixel <= 16U)
         {
           image->storage_class=PseudoClass;
           image->colors=number_colors;
           if ((image->colors == 0) || (image->colors > 256))
             image->colors=one << bits_per_pixel;
         }
+      else
+        if (number_colors != 0)
+          {
+            if (((MagickSizeType) number_colors*4) > GetBlobSize(image))
+              ThrowICONReaderException(CorruptImageError,
+                "InsufficientImageDataInFile");
+            if (DiscardBlobBytes(image,(MagickSizeType) number_colors*4) ==
+                MagickFalse)
+              ThrowICONReaderException(CorruptImageError,
+                "InsufficientImageDataInFile");
+          }
       if (image->storage_class == PseudoClass)
         {
           ssize_t
@@ -757,6 +770,8 @@ static Image *ReadICONImage(const ImageInfo *image_info,
         }
         if ((image_info->ping == MagickFalse) && (bits_per_pixel <= 16))
           (void) SyncImage(image);
+        if (bits_per_pixel > 16)
+          image->storage_class=DirectClass;
         if (bits_per_pixel != 32)
           {
             /*
