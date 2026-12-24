@@ -1258,6 +1258,9 @@ ModuleExport void UnregisterCMYKImage(void)
 static MagickBooleanType WriteCMYKImage(const ImageInfo *image_info,
   Image *image)
 {
+  InterlaceType
+    interlace;
+
   MagickBooleanType
     status = MagickTrue;
 
@@ -1290,7 +1293,10 @@ static MagickBooleanType WriteCMYKImage(const ImageInfo *image_info,
   assert(image->signature == MagickCoreSignature);
   if (IsEventLogging() != MagickFalse)
     (void) LogMagickEvent(TraceEvent,GetMagickModule(),"%s",image->filename);
-  if (image_info->interlace != PartitionInterlace)
+  interlace=image_info->interlace;
+  if ((interlace == PartitionInterlace) && (image_info->blob != (void *) NULL))
+    interlace=PlaneInterlace;
+  if (interlace != PartitionInterlace)
     {
       /*
         Open output image file.
@@ -1321,7 +1327,7 @@ static MagickBooleanType WriteCMYKImage(const ImageInfo *image_info,
     if (quantum_info == (QuantumInfo *) NULL)
       ThrowWriterException(ResourceLimitError,"MemoryAllocationFailed");
     pixels=GetQuantumPixels(quantum_info);
-    switch (image_info->interlace)
+    switch (interlace)
     {
       case NoInterlace:
       default:
@@ -1511,7 +1517,7 @@ static MagickBooleanType WriteCMYKImage(const ImageInfo *image_info,
                   break;
               }
           }
-        if (image_info->interlace == PartitionInterlace)
+        if (interlace == PartitionInterlace)
           (void) CopyMagickString(image->filename,image_info->filename,
             MaxTextExtent);
         if (image->previous == (Image *) NULL)

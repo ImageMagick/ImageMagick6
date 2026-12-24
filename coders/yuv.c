@@ -651,6 +651,8 @@ static MagickBooleanType WriteYUVImage(const ImageInfo *image_info,Image *image)
     (void) LogMagickEvent(TraceEvent,GetMagickModule(),"%s",image->filename);
   quantum=(size_t) (image->depth <= 8 ? 1 : 2);
   interlace=image->interlace;
+  if ((interlace == PartitionInterlace) && (image_info->blob != (void *) NULL))
+    interlace=PlaneInterlace;
   horizontal_factor=2;
   vertical_factor=2;
   if (image_info->sampling_factor != (char *) NULL)
