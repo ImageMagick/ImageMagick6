@@ -131,27 +131,3 @@ jobs:
         run: |
           call "C:\Program Files\Microsoft Visual Studio\18\Enterprise\Common7\Tools\VsDevCmd.bat"
           msbuild IM6.Static.${{matrix.architecture}}.sln /m /t:Rebuild /p:Configuration=Release,Platform=${{matrix.architecture}}
-
-  build_msys2:
-    name: Build MSYS2
-    runs-on: windows-2025
-
-    steps:
-      - name: Prepare git
-        run: git config --global core.autocrlf false
-
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 #v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c #v2.34.0
-        with:
-          install: mingw-w64-x86_64-toolchain base-devel binutils
-          update: true
-
-      - name: Building ImageMagick
-        run: cd .github/build/msys2 && makepkg-mingw --noconfirm --syncdeps
-        env:
-          MINGW_ARCH: mingw64
-          PKGEXT: ".pkg.tar.xz"
-        shell: msys2 {0}
