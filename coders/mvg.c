@@ -43,6 +43,7 @@
 #include "magick/artifact.h"
 #include "magick/blob.h"
 #include "magick/blob-private.h"
+#include "magick/constitute-private.h"
 #include "magick/draw.h"
 #include "magick/exception.h"
 #include "magick/exception-private.h"
@@ -228,6 +229,9 @@ static Image *ReadMVGImage(const ImageInfo *image_info,ExceptionInfo *exception)
   if ((image->columns == 0) || (image->rows == 0))
     ThrowReaderException(OptionError,"MustSpecifyImageSize");
   draw_info=CloneDrawInfo(image_info,(DrawInfo *) NULL);
+  (void) SetImageOption(draw_info->image_info,MagickExternalReferencesOption,
+    IsExternalReferenceAuthorized(image_info) != MagickFalse ? "true" :
+    "false");
   if (draw_info->density != (char *) NULL)
     draw_info->density=DestroyString(draw_info->density);
   draw_info->affine.sx=image->x_resolution == 0.0 ? 1.0 : image->x_resolution/

@@ -228,6 +228,9 @@
   <!-- Refuse paths whose basename is a symbolic link. -->
   <!-- <policy domain="system" name="symlink" rights="none" pattern="follow"/> -->
 
+  <!-- Deny external image references even when the caller opts in. -->
+  <!-- <policy domain="system" name="svg" rights="none" pattern="external-references"/> -->
+
   <!-- Disable SVG entity substitution. -->
   <!-- <policy domain="system" name="svg" rights="none" pattern="substitute-entities"/> -->
 

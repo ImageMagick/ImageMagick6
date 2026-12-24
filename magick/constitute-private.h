@@ -25,7 +25,30 @@ extern "C" {
 #include "magick/constitute.h"
 #include "magick/exception.h"
 #include "magick/log.h"
+#include "magick/option.h"
+#include "magick/policy.h"
+#include "magick/policy-private.h"
+#include "magick/string_.h"
 #include "magick/utility.h"
+
+#define MagickExternalReferencesOption  "mvg:external-references"
+
+static inline MagickBooleanType IsExternalReferenceAuthorized(
+  const ImageInfo *image_info)
+{
+  const char
+    *option;
+
+  assert(image_info != (const ImageInfo *) NULL);
+  assert(image_info->signature == MagickCoreSignature);
+  option=GetImageOption(image_info,"svg:external-references");
+  if (option == (const char *) NULL)
+    option=GetImageOption(image_info,MagickExternalReferencesOption);
+  if ((option == (const char *) NULL) || (IsStringTrue(option) == MagickFalse))
+    return(MagickFalse);
+  return(IsRightsAuthorizedByName(SystemPolicyDomain,"svg",ReadPolicyRights,
+    "external-references"));
+}
 
 static inline MagickBooleanType IsAllowedCoder(const char *coder)
 {
@@ -81,6 +104,13 @@ static inline Image *StrictReadImage(ImageInfo *image_info,
             "ExplicitCoderNotAllowed","`%s'",image_info->filename);
           return((Image *) NULL);
         }
+    }
+  if (IsPathAuthorized(ReadPolicyRights,image_info->filename) == MagickFalse)
+    {
+      (void) ThrowMagickException(exception,GetMagickModule(),PolicyError,
+        "NotAuthorized","`%s'",image_info->filename);
+      errno=EPERM;
+      return((Image *) NULL);
     }
   if (IsPathAccessible(image_info->filename) == MagickFalse)
     {

@@ -3236,7 +3236,13 @@ static void SVGEndElement(void *context,const xmlChar *name)
             image=StrictReadInlineImage(image_info,svg_info->url,
               svg_info->exception);
           else
-            image=StrictReadImage(image_info,svg_info->exception);
+            if (IsExternalReferenceAuthorized(svg_info->image_info) ==
+                MagickFalse)
+              (void) ThrowMagickException(svg_info->exception,
+                GetMagickModule(),PolicyError,"NotAuthorized","`%s'",
+                svg_info->url);
+            else
+              image=StrictReadImage(image_info,svg_info->exception);
           svg_info->image_info->coder_depth=image_info->coder_depth;
           if (image != (Image *) NULL)
             image=DestroyImage(image);
