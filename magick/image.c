@@ -344,7 +344,8 @@ MagickExport ImageInfo *AcquireImageInfo(void)
 %
 %  AcquireNextImage() initializes the next image in a sequence to
 %  default values.  The next member of image points to the newly allocated
-%  image.  If there is a memory shortage, next is assigned NULL.
+%  image.  If there is a memory shortage or the list length limit is exceeded,
+%  next is assigned NULL.
 %
 %  The format of the AcquireNextImage method is:
 %
@@ -368,6 +369,17 @@ MagickExport void AcquireNextImage(const ImageInfo *image_info,Image *image)
   assert(image->signature == MagickCoreSignature);
   if (IsEventLogging() != MagickFalse)
     (void) LogMagickEvent(TraceEvent,GetMagickModule(),"%s",image->filename);
+  if (GetMagickResourceLimit(ListLengthResource) != MagickResourceInfinity)
+    if ((((MagickSizeType) GetBlobReferenceCount(image->blob)+1) >=
+         GetMagickResourceLimit(ListLengthResource)) &&
+        (AcquireMagickResource(ListLengthResource,(MagickSizeType)
+         GetImageListLength(image)+1) == MagickFalse))
+      {
+        (void) ThrowMagickException(&image->exception,GetMagickModule(),
+          ResourceLimitError,"ListLengthExceedsLimit","`%s'",image->filename);
+        image->next=(Image *) NULL;
+        return;
+      }
   image->next=AcquireImage(image_info);
   if (GetNextImageInList(image) == (Image *) NULL)
     return;

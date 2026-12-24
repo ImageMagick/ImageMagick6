@@ -1620,6 +1620,19 @@ MagickExport const struct stat *GetBlobProperties(const Image *image)
     (void) LogMagickEvent(TraceEvent,GetMagickModule(),"%s",image->filename);
   return(&image->blob->properties);
 }
+
+MagickPrivate ssize_t GetBlobReferenceCount(BlobInfo *blob)
+{
+  ssize_t
+    reference_count;
+
+  assert(blob != (BlobInfo *) NULL);
+  assert(blob->signature == MagickCoreSignature);
+  LockSemaphoreInfo(blob->semaphore);
+  reference_count=blob->reference_count;
+  UnlockSemaphoreInfo(blob->semaphore);
+  return(reference_count);
+}
 
 /*
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
