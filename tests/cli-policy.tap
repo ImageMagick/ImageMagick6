@@ -1,0 +1,181 @@
+#!/bin/sh
+#
+#  Copyright 1999 ImageMagick Studio LLC, a non-profit organization
+#  dedicated to making software imaging solutions freely available.
+#
+#  You may not use this file except in compliance with the License.  You may
+#  obtain a copy of the License at
+#
+#    https://imagemagick.org/license/
+#
+#  Unless required by applicable law or agreed to in writing, software
+#  distributed under the License is distributed on an "AS IS" BASIS,
+#  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+#  See the License for the specific language governing permissions and
+#  limitations under the License.
+#
+#  Regression tests for security policy precedence and policy includes.
+#
+. ./common.shi
+. ${srcdir}/tests/common.shi
+echo "1..29"
+
+policy_dir=`mktemp -d "${TMPDIR:-/tmp}/magick-cli-policy.XXXXXX"` || exit 1
+trap 'rm -rf "$policy_dir"' EXIT
+
+# A per-user policy may restrict the system policy, but never loosen it.
+# MAGICK_CONFIGURE_PATH stands in for the system configuration directory.
+system_dir="$policy_dir/system"
+home_dir="$policy_dir/home"
+user_dir="$home_dir/.config/ImageMagick"
+mkdir -p "$system_dir" "$user_dir" || exit 1
+printf 'push graphic-context\npop graphic-context\n' > "$policy_dir/in.mvg"
+printf 'P1\n1 1\n0\n' > "$policy_dir/in.pbm"
+printf '%s\n' "$policy_dir/in.pbm" > "$policy_dir/list.txt"
+cat > "$user_dir/delegates.xml" <<EOF
+<delegatemap>
+  <delegate decode="poc" command="touch $policy_dir/delegate-ran"/>
+</delegatemap>
+EOF
+
+set_policy() {
+  rm -f "$1/policy.xml"
+  echo "<policymap>$2</policymap>" > "$1/policy.xml"
+}
+
+run() {
+  ( unset XDG_CONFIG_HOME
+    HOME="$home_dir" MAGICK_CONFIGURE_PATH="$system_dir" \
+    ${CONVERT} "$@" ) >/dev/null 2>&1
+}
+
+# expect allowed|denied test-number description command...
+expect() {
+  expected="$1"; number="$2"; description="$3"
+  shift 3
+  actual=denied
+  if run "$@"; then actual=allowed; fi
+  if test "$actual" = "$expected"; then
+    echo "ok $number - $description"
+  else
+    echo "not ok $number - $description"
+  fi
+}
+
+set_policy "$system_dir" '<policy domain="delegate" rights="none" pattern="*"/>'
+set_policy "$user_dir" '<policy domain="delegate" rights="execute" pattern="*"/>'
+run "poc:x" null:
+if test -f "$policy_dir/delegate-ran"; then
+  echo "not ok 1 - user policy cannot grant delegate rights"
+else
+  echo "ok 1 - user policy cannot grant delegate rights"
+fi
+
+set_policy "$system_dir" '<policy domain="coder" rights="none" pattern="MVG"/>'
+set_policy "$user_dir" '<policy domain="coder" rights="read | write" pattern="*"/>'
+expect denied 2 "user policy cannot grant coder rights" \
+  -size 9x9 "mvg:$policy_dir/in.mvg" null:
+
+set_policy "$system_dir" '<policy domain="path" rights="none" pattern="@*"/>'
+set_policy "$user_dir" '<policy domain="path" rights="read | write" pattern="@*"/>'
+expect denied 3 "user policy cannot grant path rights" \
+  "@$policy_dir/list.txt" null:
+
+set_policy "$system_dir" '<policy domain="resource" name="width" value="100"/>'
+set_policy "$user_dir" '<policy domain="resource" name="width" value="10KP"/>'
+expect denied 4 "user policy cannot raise a limit" -size 200x1 xc:red null:
+set_policy "$user_dir" '<policy domain="resource" name="width" value=""/>'
+expect denied 5 "empty value cannot lift a limit" -size 200x1 xc:red null:
+set_policy "$user_dir" '<policy domain="resource" name="width"/>'
+expect denied 6 "missing value cannot lift a limit" -size 200x1 xc:red null:
+
+set_policy "$user_dir" '<policy domain="resource" name="width" value="50"/>'
+expect denied 7 "user policy can lower a limit" -size 80x1 xc:red null:
+expect allowed 8 "lowered limit is otherwise usable" -size 40x1 xc:red null:
+
+set_policy "$system_dir" ''
+set_policy "$user_dir" '<policy domain="path" rights="none" pattern="@*"/>'
+expect denied 9 "user policy can deny rights" "@$policy_dir/list.txt" null:
+
+# Last match still wins among the rules of the user policy.
+set_policy "$user_dir" '<policy domain="coder" rights="none" pattern="*"/>
+  <policy domain="coder" rights="read | write" pattern="{XC,NULL,PBM,PNM}"/>'
+expect allowed 10 "last match wins within the user policy" \
+  -size 4x4 xc:red null:
+
+# Rules in an <include/> file are enforced, and an include that cannot be
+# loaded fails closed.
+rm -f "$user_dir/policy.xml"
+mkdir -p "$system_dir/policy.d" || exit 1
+echo '<policymap><policy domain="coder" rights="none" pattern="MVG"/></policymap>' \
+  > "$system_dir/policy.d/deny.xml"
+echo '<policymap><include file="deny.xml"/></policymap>' \
+  > "$system_dir/policy.d/nested.xml"
+echo '<policymap><policy domain="coder" rights="read | write" pattern="*"/></policymap>' \
+  > "$user_dir/grant.xml"
+
+set_policy "$system_dir" '<include file="policy.d/deny.xml"/>'
+expect denied 11 "included policy is enforced" \
+  -size 9x9 "mvg:$policy_dir/in.mvg" null:
+expect allowed 12 "included policy denies only what it names" \
+  -size 4x4 xc:red null:
+set_policy "$system_dir" "<include file=\"$system_dir/policy.d/deny.xml\"/>"
+expect denied 13 "policy included by absolute path is enforced" \
+  -size 9x9 "mvg:$policy_dir/in.mvg" null:
+set_policy "$system_dir" '<include file="policy.d/nested.xml"/>'
+expect denied 14 "nested include is relative to the including file" \
+  -size 9x9 "mvg:$policy_dir/in.mvg" null:
+set_policy "$user_dir" '<include file="grant.xml"/>'
+expect denied 15 "user policy cannot grant rights with an include" \
+  -size 9x9 "mvg:$policy_dir/in.mvg" null:
+rm -f "$user_dir/policy.xml"
+
+set_policy "$system_dir" '<include file="policy.d/missing.xml"/>'
+expect denied 16 "missing include fails closed" -size 4x4 xc:red null:
+set_policy "$system_dir" '<include file="policy.xml"/>'
+expect denied 17 "recursive include fails closed" -size 4x4 xc:red null:
+set_policy "$system_dir" ''
+set_policy "$user_dir" '<include file="missing.xml"/>'
+expect denied 18 "missing include in the user policy fails closed" \
+  -size 4x4 xc:red null:
+
+# The other per-user locations are no more trusted than ~/.config/ImageMagick.
+rm -f "$user_dir/policy.xml"
+magick_dir="$home_dir/.magick"
+mkdir -p "$magick_dir" || exit 1
+set_policy "$system_dir" '<policy domain="coder" rights="none" pattern="MVG"/>
+  <policy domain="resource" name="width" value="100"/>'
+set_policy "$magick_dir" '<policy domain="coder" rights="read | write" pattern="*"/>
+  <policy domain="resource" name="width" value="10KP"/>'
+expect denied 19 "~/.magick policy cannot grant coder rights" \
+  -size 9x9 "mvg:$policy_dir/in.mvg" null:
+expect denied 20 "~/.magick policy cannot raise a limit" \
+  -size 200x1 xc:red null:
+expect allowed 21 "what the system policy permits still works" \
+  -size 80x1 xc:red null:
+set_policy "$magick_dir" '<policy domain="resource" name="width" value="50"/>'
+expect denied 22 "~/.magick policy can lower a limit" -size 80x1 xc:red null:
+rm -f "$magick_dir/policy.xml"
+
+xdg_dir="$policy_dir/xdg/ImageMagick"
+mkdir -p "$xdg_dir" || exit 1
+run() {
+  XDG_CONFIG_HOME="$policy_dir/xdg" HOME="$home_dir" \
+    MAGICK_CONFIGURE_PATH="$system_dir" ${CONVERT} "$@" >/dev/null 2>&1
+}
+set_policy "$xdg_dir" '<policy domain="coder" rights="read | write" pattern="*"/>
+  <policy domain="resource" name="width" value="10KP"/>'
+expect denied 23 "XDG_CONFIG_HOME policy cannot grant coder rights" \
+  -size 9x9 "mvg:$policy_dir/in.mvg" null:
+expect denied 24 "XDG_CONFIG_HOME policy cannot raise a limit" \
+  -size 200x1 xc:red null:
+
+# Nonsense limits cannot be used to lift the system limit.
+n=25
+for value in unlimited -1 nan inf 1e30; do
+  set_policy "$xdg_dir" \
+    "<policy domain=\"resource\" name=\"width\" value=\"$value\"/>"
+  expect denied $n "width=$value cannot lift a limit" -size 200x1 xc:red null:
+  n=`expr $n + 1`
+done
+:
