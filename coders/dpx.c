@@ -1146,18 +1146,6 @@ static Image *ReadDPXImage(const ImageInfo *image_info,ExceptionInfo *exception)
       (void) CloseBlob(image);
       return(GetFirstImageInList(image));
     }
-  status=SetImageExtent(image,image->columns,image->rows);
-  if (status == MagickFalse)
-    {
-      InheritException(exception,&image->exception);
-      return(DestroyImageList(image));
-    }
-  status=ResetImagePixels(image,exception);
-  if (status == MagickFalse)
-    {
-      InheritException(exception,&image->exception);
-      return(DestroyImageList(image));
-    }
   for (n=0; n < (ssize_t) dpx.image.number_elements; n++)
   {
     unsigned char
@@ -1246,6 +1234,18 @@ static Image *ReadDPXImage(const ImageInfo *image_info,ExceptionInfo *exception)
         break;
       }
     }
+    status=SetImageExtent(image,image->columns,image->rows);
+    if (status == MagickFalse)
+      {
+        InheritException(exception,&image->exception);
+        return(DestroyImageList(image));
+      }
+    status=ResetImagePixels(image,exception);
+    if (status == MagickFalse)
+      {
+        InheritException(exception,&image->exception);
+        return(DestroyImageList(image));
+      }
     extent=GetBytesPerRow(image->columns,samples_per_pixel,image->depth,
       dpx.image.image_element[n].packing == 0 ? MagickFalse : MagickTrue);
     /*
@@ -1310,7 +1310,7 @@ static Image *ReadDPXImage(const ImageInfo *image_info,ExceptionInfo *exception)
     if (EOFBlob(image) != MagickFalse)
       ThrowFileException(exception,CorruptImageError,"UnexpectedEndOfFile",
         image->filename);
-    if ((i+1) < (ssize_t) dpx.image.number_elements)
+    if ((n+1) < (ssize_t) dpx.image.number_elements)
       {
         /*
           Allocate next image structure.
