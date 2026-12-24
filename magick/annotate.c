@@ -2141,8 +2141,10 @@ static MagickBooleanType RenderFreetype(Image *image,const DrawInfo *draw_info,
           if ((y_offset < 0) || (y_offset >= (ssize_t) image->rows))
             continue;
           q=(PixelPacket *) NULL;
-          if ((x_offset < 0) || (x_offset >= (ssize_t) image->columns))
-            active=MagickFalse;
+          if ((x_offset < 0) || (x_offset >= (ssize_t) image->columns) ||
+              ((size_t) bitmap->bitmap.width > (image->columns-(size_t)
+               x_offset)))
+            active=MagickFalse;  /* row is clipped: composite by pixel */
           else
             {
               q=GetCacheViewAuthenticPixels(image_view,x_offset,y_offset,
@@ -2205,9 +2207,12 @@ static MagickBooleanType RenderFreetype(Image *image,const DrawInfo *draw_info,
               }
             q++;
           }
-          sync=SyncCacheViewAuthenticPixels(image_view,exception);
-          if (sync == MagickFalse)
-            status=MagickFalse;
+          if (active != MagickFalse)
+            {
+              sync=SyncCacheViewAuthenticPixels(image_view,exception);
+              if (sync == MagickFalse)
+                status=MagickFalse;
+            }
         }
         image_view=DestroyCacheView(image_view);
         if (((draw_info->stroke.opacity != TransparentOpacity) ||
