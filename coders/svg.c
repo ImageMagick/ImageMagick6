@@ -1156,6 +1156,20 @@ static inline char *SVGEscapeString(const char* value)
   return(escaped_value);
 }
 
+static inline void SVGTerminateEscapedString(char *value)
+{
+  size_t
+    backslashes,
+    length;
+
+  length=strlen(value);
+  for (backslashes=0; backslashes < length; backslashes++)
+    if (value[length-backslashes-1] != '\\')
+      break;
+  if ((backslashes & 0x01) != 0)
+    value[length-1]='\0';
+}
+
 static inline MagickBooleanType SVGIsNumberSeparator(const int c)
 {
   return(((c == '\0') || (c == ',') || (isspace(c) != 0)) ? MagickTrue :
@@ -1307,7 +1321,10 @@ static void SVGProcessStyleElement(void *context,const xmlChar *name,
         if (LocaleCompare((const char *) name,"background") == 0)
           {
             if (LocaleCompare((const char *) name,"svg") == 0)
-              (void) CopyMagickString(background,value,MagickPathExtent);
+              {
+                (void) CopyMagickString(background,value,MagickPathExtent);
+                SVGTerminateEscapedString(background);
+              }
             break;
           }
         break;
@@ -1382,12 +1399,15 @@ static void SVGProcessStyleElement(void *context,const xmlChar *name,
 
             if (sscanf(value,"%2048s %2048s %2048s",style,size,family) != 3)
               break;
+            SVGTerminateEscapedString(style);
             if (GetUserSpaceCoordinateValue(svg_info,0,style) == 0)
               (void) FormatLocaleFile(svg_info->file,"font-style \"%s\"\n",
                 style);
             else
               if (sscanf(value,"%2048s %2048s",size,family) != 2)
                 break;
+            SVGTerminateEscapedString(size);
+            SVGTerminateEscapedString(family);
             (void) FormatLocaleFile(svg_info->file,"font-size \"%s\"\n",size);
             (void) FormatLocaleFile(svg_info->file,"font-family \"%s\"\n",
               family);
@@ -1889,6 +1909,7 @@ static void SVGStartElement(void *context,const xmlChar *name,
           if (LocaleCompare(keyword,"id") == 0)
             {
               (void) CopyMagickString(id,value,MaxTextExtent);
+              SVGTerminateEscapedString(id);
               break;
             }
           break;

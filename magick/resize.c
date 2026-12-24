@@ -321,6 +321,14 @@ static MagickRealType Jinc(const MagickRealType x,
   return(BesselOrderOne((MagickRealType) MagickPI*x)/x);
 }
 
+#define MagickMaxKaiserBeta  700.0
+#define MagickMaxI0Iterations  4096
+
+static inline MagickBooleanType IsKaiserBetaValid(const double beta)
+{
+  return(fabs(beta) <= MagickMaxKaiserBeta ? MagickTrue : MagickFalse);
+}
+
 static MagickRealType Kaiser(const MagickRealType x,
   const ResizeFilter *resize_filter)
 {
@@ -1020,7 +1028,11 @@ MagickExport ResizeFilter *AcquireResizeFilter(const Image *image,
     value=0.5;    /* gaussian sigma default, half pixel */
     artifact=GetImageArtifact(image,"filter:sigma");
     if (artifact != (const char *) NULL)
-      value=StringToDouble(artifact,(char **) NULL);
+      {
+        double sigma=StringToDouble(artifact,(char **) NULL);
+        if (fabs(sigma) <= MagickMaximumValue)
+          value=sigma;
+      }
     /* Define coefficients for Gaussian */
     resize_filter->coefficient[0]=value;                 /* note sigma too */
     resize_filter->coefficient[1]=MagickSafeReciprocal(2.0*value*value); /* sigma scaling */
@@ -1036,13 +1048,25 @@ MagickExport ResizeFilter *AcquireResizeFilter(const Image *image,
     value=6.5; /* default beta value for Kaiser bessel windowing function */
     artifact=GetImageArtifact(image,"filter:alpha");  /* FUTURE: depreciate */
     if (artifact != (const char *) NULL)
-      value=StringToDouble(artifact,(char **) NULL);
+      {
+        double beta=StringToDouble(artifact,(char **) NULL);
+        if (IsKaiserBetaValid(beta) != MagickFalse)
+          value=beta;
+      }
     artifact=GetImageArtifact(image,"filter:kaiser-beta");
     if (artifact != (const char *) NULL)
-      value=StringToDouble(artifact,(char **) NULL);
+      {
+        double beta=StringToDouble(artifact,(char **) NULL);
+        if (IsKaiserBetaValid(beta) != MagickFalse)
+          value=beta;
+      }
     artifact=GetImageArtifact(image,"filter:kaiser-alpha");
     if (artifact != (const char *) NULL)
-      value=(MagickRealType) (StringToDouble(artifact,(char **) NULL)*MagickPI);
+      {
+        double beta=StringToDouble(artifact,(char **) NULL)*MagickPI;
+        if (IsKaiserBetaValid(beta) != MagickFalse)
+          value=beta;
+      }
     /* Define coefficents for Kaiser Windowing Function */
     resize_filter->coefficient[0]=value;         /* alpha */
     resize_filter->coefficient[1]=MagickSafeReciprocal(I0(value)); /* normalization */
@@ -1158,7 +1182,10 @@ MagickExport ResizeFilter *AcquireResizeFilter(const Image *image,
       #pragma omp single
 #endif
       {
+#define MagickMaxVerboseSupport  1000.0
+
         double
+          plot_support,
           support,
           x;
 
@@ -1208,7 +1235,10 @@ MagickExport ResizeFilter *AcquireResizeFilter(const Image *image,
         /*
           Output values of resulting filter graph -- for graphing filter result.
         */
-        for (x=0.0; x <= support; x+=0.01)
+        plot_support=support;
+        if (plot_support > MagickMaxVerboseSupport)
+          plot_support=MagickMaxVerboseSupport;
+        for (x=0.0; x <= plot_support; x+=0.01)
           (void) FormatLocaleFile(stdout,"%5.2lf\t%.*g\n",x,
             GetMagickPrecision(),(double)
             GetResizeFilterWeight(resize_filter,x));
@@ -1315,10 +1345,15 @@ static MagickRealType I0(MagickRealType x)
   /*
     Zeroth order Bessel function of the first kind.
   */
+  if (IsNaN(x) != 0)
+    return(1.0);
+  x=fabs(x);
+  if (x > MagickMaxKaiserBeta)
+    x=MagickMaxKaiserBeta;
   sum=1.0;
   y=x*x/4.0;
   t=y;
-  for (i=2; t > MagickEpsilon; i++)
+  for (i=2; (t > MagickEpsilon) && (i < MagickMaxI0Iterations); i++)
   {
     sum+=t;
     t*=y/((MagickRealType) i*i);

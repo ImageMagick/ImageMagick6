@@ -618,6 +618,25 @@ MagickExport Image *CannyEdgeImage(const Image *image,const double radius,
 %    o exception: return any errors or warnings in this structure.
 %
 */
+#define FeatureGrayIndex(grays,channel,count,value) \
+  FindFeatureGrayIndex(&(grays)->channel,sizeof(*(grays)),(size_t) (count), \
+    (unsigned int) (value))
+
+static inline ssize_t FindFeatureGrayIndex(const unsigned int *levels,
+  const size_t stride,const size_t count,const unsigned int value)
+{
+  size_t
+    i;
+
+  for (i=0; i < count; i++)
+  {
+    if (*levels == value)
+      return((ssize_t) i);
+    levels=(const unsigned int *) ((const unsigned char *) levels+stride);
+  }
+  return(-1);
+}
+
 MagickExport ChannelFeatures *GetImageChannelFeatures(const Image *image,
   const size_t distance,ExceptionInfo *exception)
 {
@@ -673,7 +692,7 @@ MagickExport ChannelFeatures *GetImageChannelFeatures(const Image *image,
   assert(image->signature == MagickCoreSignature);
   if (IsEventLogging() != MagickFalse)
     (void) LogMagickEvent(TraceEvent,GetMagickModule(),"%s",image->filename);
-  if ((image->columns < (distance+1)) || (image->rows < (distance+1)))
+  if ((distance >= image->columns) || (distance >= image->rows))
     return((ChannelFeatures *) NULL);
   length=CompositeChannels+1UL;
   channel_features=(ChannelFeatures *) AcquireQuantumMemory(length,
@@ -947,51 +966,56 @@ MagickExport ChannelFeatures *GetImageChannelFeatures(const Image *image,
             break;
           }
         }
-        u=0;
-        v=0;
-        while (grays[u].red != ScaleQuantumToMap(GetPixelRed(p)))
-          u++;
-        while (grays[v].red != ScaleQuantumToMap(GetPixelRed(p+offset)))
-          v++;
-        cooccurrence[u][v].direction[i].red++;
-        cooccurrence[v][u].direction[i].red++;
-        u=0;
-        v=0;
-        while (grays[u].green != ScaleQuantumToMap(GetPixelGreen(p)))
-          u++;
-        while (grays[v].green != ScaleQuantumToMap(GetPixelGreen(p+offset)))
-          v++;
-        cooccurrence[u][v].direction[i].green++;
-        cooccurrence[v][u].direction[i].green++;
-        u=0;
-        v=0;
-        while (grays[u].blue != ScaleQuantumToMap(GetPixelBlue(p)))
-          u++;
-        while (grays[v].blue != ScaleQuantumToMap((p+offset)->blue))
-          v++;
-        cooccurrence[u][v].direction[i].blue++;
-        cooccurrence[v][u].direction[i].blue++;
+        u=FeatureGrayIndex(grays,red,gray.red,
+          ScaleQuantumToMap(GetPixelRed(p)));
+        v=FeatureGrayIndex(grays,red,gray.red,
+          ScaleQuantumToMap(GetPixelRed(p+offset)));
+        if ((u >= 0) && (v >= 0))
+          {
+            cooccurrence[u][v].direction[i].red++;
+            cooccurrence[v][u].direction[i].red++;
+          }
+        u=FeatureGrayIndex(grays,green,gray.green,
+          ScaleQuantumToMap(GetPixelGreen(p)));
+        v=FeatureGrayIndex(grays,green,gray.green,
+          ScaleQuantumToMap(GetPixelGreen(p+offset)));
+        if ((u >= 0) && (v >= 0))
+          {
+            cooccurrence[u][v].direction[i].green++;
+            cooccurrence[v][u].direction[i].green++;
+          }
+        u=FeatureGrayIndex(grays,blue,gray.blue,
+          ScaleQuantumToMap(GetPixelBlue(p)));
+        v=FeatureGrayIndex(grays,blue,gray.blue,
+          ScaleQuantumToMap((p+offset)->blue));
+        if ((u >= 0) && (v >= 0))
+          {
+            cooccurrence[u][v].direction[i].blue++;
+            cooccurrence[v][u].direction[i].blue++;
+          }
         if (image->colorspace == CMYKColorspace)
           {
-            u=0;
-            v=0;
-            while (grays[u].index != ScaleQuantumToMap(GetPixelIndex(indexes+x)))
-              u++;
-            while (grays[v].index != ScaleQuantumToMap(GetPixelIndex(indexes+x+offset)))
-              v++;
-            cooccurrence[u][v].direction[i].index++;
-            cooccurrence[v][u].direction[i].index++;
+            u=FeatureGrayIndex(grays,index,gray.index,
+              ScaleQuantumToMap(GetPixelIndex(indexes+x)));
+            v=FeatureGrayIndex(grays,index,gray.index,
+              ScaleQuantumToMap(GetPixelIndex(indexes+x+offset)));
+            if ((u >= 0) && (v >= 0))
+              {
+                cooccurrence[u][v].direction[i].index++;
+                cooccurrence[v][u].direction[i].index++;
+              }
           }
         if (image->matte != MagickFalse)
           {
-            u=0;
-            v=0;
-            while (grays[u].opacity != ScaleQuantumToMap(GetPixelOpacity(p)))
-              u++;
-            while (grays[v].opacity != ScaleQuantumToMap((p+offset)->opacity))
-              v++;
-            cooccurrence[u][v].direction[i].opacity++;
-            cooccurrence[v][u].direction[i].opacity++;
+            u=FeatureGrayIndex(grays,opacity,gray.opacity,
+              ScaleQuantumToMap(GetPixelOpacity(p)));
+            v=FeatureGrayIndex(grays,opacity,gray.opacity,
+              ScaleQuantumToMap((p+offset)->opacity));
+            if ((u >= 0) && (v >= 0))
+              {
+                cooccurrence[u][v].direction[i].opacity++;
+                cooccurrence[v][u].direction[i].opacity++;
+              }
           }
       }
       p++;

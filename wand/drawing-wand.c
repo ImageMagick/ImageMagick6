@@ -50,6 +50,7 @@
 #include "wand/MagickWand.h"
 #include "wand/magick-wand-private.h"
 #include "wand/wand.h"
+#include "magick/draw-private.h"
 #include "magick/image-private.h"
 #include "magick/string-private.h"
 
@@ -4050,11 +4051,14 @@ WandExport MagickBooleanType DrawPopPattern(DrawingWand *wand)
         wand->name);
       return(MagickFalse);
     }
-  (void) FormatLocaleString(key,MaxTextExtent,"%s",wand->pattern_id);
+  (void) FormatLocaleString(key,MaxTextExtent,MVGDefinitionArtifactPrefix
+    "%s",wand->pattern_id);
   (void) SetImageArtifact(wand->image,key,wand->mvg+wand->pattern_offset);
   (void) FormatLocaleString(geometry,MaxTextExtent,"%.17gx%.17g%+.20g%+.20g",
     (double) wand->pattern_bounds.width,(double) wand->pattern_bounds.height,
     (double) wand->pattern_bounds.x,(double) wand->pattern_bounds.y);
+  (void) FormatLocaleString(key,MaxTextExtent,MVGDefinitionArtifactPrefix
+    "%s-geometry",wand->pattern_id);
   (void) SetImageArtifact(wand->image,key,geometry);
   wand->pattern_id=DestroyString(wand->pattern_id);
   wand->pattern_offset=0;
@@ -4931,7 +4935,8 @@ WandExport MagickBooleanType DrawSetFillPatternURL(DrawingWand *wand,
       ThrowDrawException(DrawError,"NotARelativeURL",fill_url);
       return(MagickFalse);
     }
-  (void) FormatLocaleString(pattern,MaxTextExtent,"%s",fill_url+1);
+  (void) FormatLocaleString(pattern,MaxTextExtent,MVGDefinitionArtifactPrefix
+    "%s",fill_url+1);
   if (GetImageArtifact(wand->image,pattern) == (const char *) NULL)
     {
       ThrowDrawException(DrawError,"URLNotFound",fill_url)
@@ -5377,7 +5382,8 @@ WandExport MagickBooleanType DrawSetStrokePatternURL(DrawingWand *wand,
       ThrowDrawException(DrawError,"NotARelativeURL",stroke_url);
       return(MagickFalse);
     }
-  (void) FormatLocaleString(pattern,MaxTextExtent,"%s",stroke_url+1);
+  (void) FormatLocaleString(pattern,MaxTextExtent,MVGDefinitionArtifactPrefix
+    "%s",stroke_url+1);
   if (GetImageArtifact(wand->image,pattern) == (const char *) NULL)
     {
       ThrowDrawException(DrawError,"URLNotFound",stroke_url)

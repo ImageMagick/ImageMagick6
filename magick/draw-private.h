@@ -26,6 +26,8 @@
 extern "C" {
 #endif
 
+#define MVGDefinitionArtifactPrefix  "mvg:definition:"
+
 static inline MagickBooleanType GetFillColor(const DrawInfo *draw_info,
   const ssize_t x,const ssize_t y,PixelPacket *fill)
 {
