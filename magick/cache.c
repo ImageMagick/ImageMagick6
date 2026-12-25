@@ -1965,7 +1965,9 @@ static Cache GetImagePixelCache(Image *image,const MagickBooleanType clone,
             clone_info=(CacheInfo *) DestroyPixelCache(clone_info);
           else
             {
-              if (clone != MagickFalse)
+              if ((clone != MagickFalse) ||
+                  (image->clip_mask != (Image *) NULL) ||
+                  (image->mask != (Image *) NULL))
                 status=ClonePixelCacheRepository(clone_info,cache_info,
                   exception);
               if (status == MagickFalse)
@@ -4190,6 +4192,8 @@ static MagickBooleanType OpenPixelCache(Image *image,const MapMode mode,
               cache_info->colorspace=image->colorspace;
               cache_info->type=MemoryCache;
               cache_info->indexes=(IndexPacket *) NULL;
+              if (cache_info->mapped == MagickFalse)
+                (void) memset(cache_info->pixels,0,(size_t) cache_info->length);
               if (cache_info->active_index_channel != MagickFalse)
                 cache_info->indexes=(IndexPacket *) (cache_info->pixels+
                   number_pixels);
