@@ -3171,9 +3171,8 @@ MagickExport const char *GetMagickProperty(const ImageInfo *image_info,
         }
       if (LocaleCompare("colors",property) == 0)
         {
-          image->colors=GetNumberColors(image,(FILE *) NULL,&image->exception);
           (void) FormatLocaleString(value,MaxTextExtent,"%.17g",(double)
-            image->colors);
+            GetNumberColors(image,(FILE *) NULL,&image->exception));
           break;
         }
       if (LocaleCompare("colorspace",property) == 0)
