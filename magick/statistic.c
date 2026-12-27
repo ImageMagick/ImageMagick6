@@ -538,6 +538,11 @@ MagickExport Image *EvaluateImages(const Image *images,
       image=DestroyImage(image);
       return((Image *) NULL);
     }
+  if (ResetImagePixels(image,exception) == MagickFalse)
+    {
+      image=DestroyImage(image);
+      return((Image *) NULL);
+    }
   evaluate_pixels=AcquirePixelTLS(images,&number_slots);
   if (evaluate_pixels == (MagickPixelPacket **) NULL)
     {

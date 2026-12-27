@@ -2420,6 +2420,8 @@ MagickExport Image *SimilarityMetricImage(Image *image,const Image *reconstruct,
   similarity_image->colorspace=GRAYColorspace;
   similarity_image->matte=MagickFalse;
   status=SetImageStorageClass(similarity_image,DirectClass);
+  if (status != MagickFalse)
+    status=ResetImagePixels(similarity_image,exception);
   if (status == MagickFalse)
     {
       InheritException(exception,&similarity_image->exception);
