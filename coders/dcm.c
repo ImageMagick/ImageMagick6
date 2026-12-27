@@ -2946,8 +2946,15 @@ static MagickBooleanType ReadDCMPixels(Image *image,DCMInfo *info,
           if (first_segment != MagickFalse)
             SetPixelIndex(indexes+x,index);
           else
-            SetPixelIndex(indexes+x,(((size_t) index) |
-              (((size_t) GetPixelIndex(indexes+x)) << 8)));
+            {
+              ssize_t
+                combined_index;
+
+              combined_index=((ssize_t) index) |
+                (((ssize_t) GetPixelIndex(indexes+x)) << 8);
+              index=(int) ConstrainColormapIndex(image,combined_index);
+              SetPixelIndex(indexes+x,index);
+            }
           pixel.red=1U*image->colormap[index].red;
           pixel.green=1U*image->colormap[index].green;
           pixel.blue=1U*image->colormap[index].blue;
