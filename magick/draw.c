@@ -4950,15 +4950,19 @@ static PolygonInfo **DestroyPolygonTLS(PolygonInfo **polygon_info)
     i;
 
   assert(polygon_info != (PolygonInfo **) NULL);
-  for (i=0; i < (ssize_t) GetMagickResourceLimit(ThreadResource); i++)
-    if (polygon_info[i] != (PolygonInfo *) NULL)
-      polygon_info[i]=DestroyPolygonInfo(polygon_info[i]);
+  /*
+    The array is NULL terminated (see AcquirePolygonTLS()): do not consult the
+    thread resource limit, it may have changed since the array was acquired.
+  */
+  for (i=0; polygon_info[i] != (PolygonInfo *) NULL; i++)
+    polygon_info[i]=DestroyPolygonInfo(polygon_info[i]);
   polygon_info=(PolygonInfo **) RelinquishMagickMemory(polygon_info);
   return(polygon_info);
 }
 
 static PolygonInfo **AcquirePolygonTLS(const DrawInfo *draw_info,
-  const PrimitiveInfo *primitive_info,ExceptionInfo *exception)
+  const PrimitiveInfo *primitive_info,size_t *number_slots,
+  ExceptionInfo *exception)
 {
   PathInfo
     *magick_restrict path_info;
@@ -4966,11 +4970,11 @@ static PolygonInfo **AcquirePolygonTLS(const DrawInfo *draw_info,
   PolygonInfo
     **polygon_info;
 
-  size_t
-    number_threads;
-
-  number_threads=(size_t) GetMagickResourceLimit(ThreadResource);
-  polygon_info=(PolygonInfo **) AcquireQuantumMemory(number_threads,
+  /*
+    One extra slot holds the NULL sentinel used by DestroyPolygonTLS().
+  */
+  *number_slots=GetMagickThreadSlotCount(sizeof(*polygon_info));
+  polygon_info=(PolygonInfo **) AcquireQuantumMemory(*number_slots+1,
     sizeof(*polygon_info));
   if (polygon_info == (PolygonInfo **) NULL)
     {
@@ -4978,7 +4982,7 @@ static PolygonInfo **AcquirePolygonTLS(const DrawInfo *draw_info,
         ResourceLimitError,"MemoryAllocationFailed","`%s'","");
       return((PolygonInfo **) NULL);
     }
-  (void) memset(polygon_info,0,number_threads*sizeof(*polygon_info));
+  (void) memset(polygon_info,0,(*number_slots+1)*sizeof(*polygon_info));
   path_info=ConvertPrimitiveToPath(draw_info,primitive_info,exception);
   if (path_info == (PathInfo *) NULL)
     return(DestroyPolygonTLS(polygon_info));
@@ -5273,6 +5277,7 @@ static MagickBooleanType DrawPolygonPrimitive(Image *image,
     bounds;
 
   size_t
+    number_slots,
     number_threads = 1;
 
   ssize_t
@@ -5291,7 +5296,8 @@ static MagickBooleanType DrawPolygonPrimitive(Image *image,
   /*
     Compute bounding box.
   */
-  polygon_info=AcquirePolygonTLS(draw_info,primitive_info,&image->exception);
+  polygon_info=AcquirePolygonTLS(draw_info,primitive_info,&number_slots,
+    &image->exception);
   if (polygon_info == (PolygonInfo **) NULL)
     return(MagickFalse);
   if (draw_info->debug != MagickFalse)
@@ -5340,6 +5346,11 @@ static MagickBooleanType DrawPolygonPrimitive(Image *image,
   poly_extent.y2=CastDoubleToLong(floor(bounds.y2+0.5));
   number_threads=GetMagickNumberThreads(image,image,poly_extent.y2-
     poly_extent.y1+1,1);
+  /*
+    The thread resource limit may have been raised since the polygon array was
+    acquired: never use more threads than it has slots.
+  */
+  number_threads=MagickMin(number_threads,number_slots);
   status=AcquirePolygonEdgesTLS(polygon_info,number_threads,&image->exception);
   if (status == MagickFalse)
     {

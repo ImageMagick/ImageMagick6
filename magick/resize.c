@@ -2438,7 +2438,8 @@ static ContributionInfo **DestroyContributionTLS(
   return(contribution);
 }
 
-static ContributionInfo **AcquireContributionTLS(const size_t count)
+static ContributionInfo **AcquireContributionTLS(const size_t count,
+  size_t *number_slots)
 {
   ssize_t
     i;
@@ -2446,19 +2447,16 @@ static ContributionInfo **AcquireContributionTLS(const size_t count)
   ContributionInfo
     **contribution;
 
-  size_t
-    number_threads;
-
-  number_threads=(size_t) GetMagickResourceLimit(ThreadResource);
-  if (number_threads == 0)
-    number_threads=1;
-  /* one extra NULL entry terminates the array */
-  contribution=(ContributionInfo **) AcquireQuantumMemory(number_threads+1,
+  /*
+    One extra slot holds the NULL sentinel used by DestroyContributionTLS().
+  */
+  *number_slots=GetMagickThreadSlotCount(sizeof(*contribution));
+  contribution=(ContributionInfo **) AcquireQuantumMemory(*number_slots+1,
     sizeof(*contribution));
   if (contribution == (ContributionInfo **) NULL)
     return((ContributionInfo **) NULL);
-  (void) memset(contribution,0,(number_threads+1)*sizeof(*contribution));
-  for (i=0; i < (ssize_t) number_threads; i++)
+  (void) memset(contribution,0,(*number_slots+1)*sizeof(*contribution));
+  for (i=0; i < (ssize_t) *number_slots; i++)
   {
     contribution[i]=(ContributionInfo *) MagickAssumeAligned(
       AcquireAlignedMemory(count,sizeof(**contribution)));
@@ -2496,6 +2494,9 @@ static MagickBooleanType HorizontalFilter(
     scale,
     support;
 
+  size_t
+    number_slots;
+
   ssize_t
     x;
 
@@ -2519,7 +2520,8 @@ static MagickBooleanType HorizontalFilter(
       support=(MagickRealType) 0.5;
       scale=1.0;
     }
-  contributions=AcquireContributionTLS((size_t) (2.0*support+3.0));
+  contributions=AcquireContributionTLS((size_t) (2.0*support+3.0),
+    &number_slots);
   if (contributions == (ContributionInfo **) NULL)
     {
       (void) ThrowMagickException(exception,GetMagickModule(),
@@ -2533,7 +2535,8 @@ static MagickBooleanType HorizontalFilter(
   resize_view=AcquireAuthenticCacheView(resize_image,exception);
 #if defined(MAGICKCORE_OPENMP_SUPPORT)
   #pragma omp parallel for schedule(static) shared(status,offset) \
-    magick_number_threads(image,resize_image,resize_image->columns,1)
+    magick_number_threads_capped(image,resize_image,resize_image->columns,1, \
+      number_slots)
 #endif
   for (x=0; x < (ssize_t) resize_image->columns; x++)
   {
@@ -2747,6 +2750,9 @@ static MagickBooleanType VerticalFilter(
     scale,
     support;
 
+  size_t
+    number_slots;
+
   ssize_t
     y;
 
@@ -2770,7 +2776,8 @@ static MagickBooleanType VerticalFilter(
       support=(MagickRealType) 0.5;
       scale=1.0;
     }
-  contributions=AcquireContributionTLS((size_t) (2.0*support+3.0));
+  contributions=AcquireContributionTLS((size_t) (2.0*support+3.0),
+    &number_slots);
   if (contributions == (ContributionInfo **) NULL)
     {
       (void) ThrowMagickException(exception,GetMagickModule(),
@@ -2784,7 +2791,8 @@ static MagickBooleanType VerticalFilter(
   resize_view=AcquireAuthenticCacheView(resize_image,exception);
 #if defined(MAGICKCORE_OPENMP_SUPPORT)
   #pragma omp parallel for schedule(static) shared(status,offset) \
-    magick_number_threads(image,resize_image,resize_image->rows,1)
+    magick_number_threads_capped(image,resize_image,resize_image->rows,1, \
+      number_slots)
 #endif
   for (y=0; y < (ssize_t) resize_image->rows; y++)
   {
