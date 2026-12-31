@@ -691,11 +691,14 @@ MagickExport MagickBooleanType IdentifyImage(Image *image,FILE *file,
   /*
     Display verbose info about the image.
   */
-  pixels=GetVirtualPixels(image,0,0,1,1,exception);
+  ping=image->ping;
+  if (ping == MagickFalse)
+    {
+      pixels=GetVirtualPixels(image,0,0,1,1,exception);
+      ping=pixels == (const PixelPacket *) NULL ? MagickTrue : MagickFalse;
+    }
   exception=DestroyExceptionInfo(exception);
-  ping=pixels == (const PixelPacket *) NULL ? MagickTrue : MagickFalse;
   exception=(&image->exception);
-  (void) SignatureImage(image);
   channel_statistics=(ChannelStatistics *) NULL;
   channel_moments=(ChannelMoments *) NULL;
   channel_phash=(ChannelPerceptualHash *) NULL;
@@ -703,6 +706,7 @@ MagickExport MagickBooleanType IdentifyImage(Image *image,FILE *file,
   depth=0;
   if (ping == MagickFalse)
     {
+      (void) SignatureImage(image);
       depth=GetImageDepth(image,exception);
       channel_statistics=GetImageChannelStatistics(image,exception);
       if (channel_statistics == (ChannelStatistics *) NULL)

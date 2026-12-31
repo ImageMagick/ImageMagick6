@@ -699,6 +699,12 @@ static const PixelPacket *GetVirtualPixelStream(const Image *image,
   assert(image->signature == MagickCoreSignature);
   if (IsEventLogging() != MagickFalse)
     (void) LogMagickEvent(TraceEvent,GetMagickModule(),"%s",image->filename);
+  if (image->ping != MagickFalse)
+    {
+      (void) ThrowMagickException(exception,GetMagickModule(),StreamError,
+        "PixelCacheIsNotOpen","`%s'",image->filename);
+      return((const PixelPacket *) NULL);
+    }
   if ((image->columns == 0) || (image->rows == 0) || (x < 0) ||
       (y < 0) || (x >= (ssize_t) image->columns) ||
       (y >= (ssize_t) image->rows))
