@@ -1617,7 +1617,9 @@ static MagickBooleanType EncodeImageAttributes(Image *image,FILE *file)
                ((size_t) (q-p+1) < sizeof(image_info->filename)))
           q++;
         (void) CopyMagickString(image_info->filename,p,(size_t) (q-p+1));
-        p=q+1;
+        p=q;
+        if (*p == '\xff')
+          p++;
         JSONFormatLocaleFile(file,"{\n       \"name\": %s",
           image_info->filename);
         handler=SetWarningHandler((WarningHandler) NULL);
